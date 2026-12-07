@@ -1,0 +1,1040 @@
+
+import { useCallback, useEffect, useState } from "react";
+
+function getErrorMessage(body, status) {
+  return body?.detail || body?.message || `Request failed (${status})`;
+}
+
+async function readResponse(response) {
+  const body = await response.json();
+  if (!response.ok) {
+    throw new Error(getErrorMessage(body, response.status));
+  }
+  return body;
+}
+
+function formatFileSize(size) {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function App() {
+  const [documents, setDocuments] = useState([]);
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [documentType, setDocumentType] = useState(null);
+  const [extractedText, setExtractedText] = useState("");
+  const [textDocumentName, setTextDocumentName] = useState("");
+  const [verificationSummary, setVerificationSummary] = useState(null);
+  const [qualityAnalysis, setQualityAnalysis] = useState(null);
+  const [expiryAnalysis, setExpiryAnalysis] = useState(null);
+  const [riskAnalysis, setRiskAnalysis] = useState(null);
+  const [personName, setPersonName] = useState(null);
+  const [nameMatchAnalysis, setNameMatchAnalysis] = useState(null);
+  const [activePage, setActivePage] = useState("overview");
+  const [activeRole, setActiveRole] = useState("Admin");
+
+  const loadDocuments = useCallback(async () => {
+    setError("");
+
+    try {
+      const response = await fetch("/documents");
+      setDocuments(await readResponse(response));
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDocuments();
+  }, [loadDocuments]);
+
+  const totalDocuments = documents.length;
+
+  const verifiedDocuments = documents.filter(
+    (doc) =>
+      (doc.verification_status || "").toLowerCase() === "verified"
+  ).length;
+
+  const reviewDocuments = documents.filter((doc) =>
+    ["needs review", "verification pending"].includes(
+      (doc.verification_status || "").toLowerCase()
+    )
+  ).length;
+
+  const analyzedDocuments = documents.filter(
+    (doc) =>
+      doc.verification_status &&
+      doc.verification_status.toLowerCase() !== "not analyzed"
+  ).length;
+
+  const documentTypes = documents.reduce((counts, doc) => {
+    const type = (doc.file_type || "Unknown")
+      .replace(".", "")
+      .toUpperCase();
+
+    counts[type] = (counts[type] || 0) + 1;
+    return counts;
+  }, {});
+
+
+  async function handleUpload(event) {
+    event.preventDefault();
+
+    if (!selectedFile) return;
+
+    const form = event.currentTarget;
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+
+    setQualityAnalysis(null);
+    setExpiryAnalysis(null);
+    setRiskAnalysis(null);
+    setExtractedText("");
+    setTextDocumentName("");
+    setNameMatchAnalysis(null);
+    setDocumentType(null);
+    setVerificationSummary(null);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", selectedFile);
+
+      const response = await fetch("/documents/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      const result = await readResponse(response);
+
+      setNotice(result.message);
+
+      setQualityAnalysis(result.quality_analysis);
+      setExpiryAnalysis(result.expiry_analysis);
+      setRiskAnalysis(result.risk_analysis);
+      setPersonName(result.person_name);
+      setDocumentType(result.document_type);
+      setVerificationSummary(result.verification_summary);
+      setNameMatchAnalysis(result.name_match_analysis);
+      setTextDocumentName(selectedFile.name);
+      setExtractedText(
+        result.extracted_text || "No text could be extracted."
+      );
+
+      setSelectedFile(null);
+      form.reset();
+
+      await loadDocuments();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+
+  async function handleViewText(documentId, filename) {
+    setError("");
+    setExtractedText("");
+    setTextDocumentName(filename);
+
+    try {
+      const response = await fetch(`/documents/${documentId}`);
+      const result = await readResponse(response);
+
+      setExtractedText(
+        result.extracted_text || "No text could be extracted."
+      );
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+
+  async function handleViewQuality(documentId) {
+    setError("");
+
+    try {
+      const response = await fetch(`/documents/${documentId}`);
+      const result = await readResponse(response);
+
+      if (!result.quality) {
+        setQualityAnalysis(null);
+        setError("Quality analysis is not available for this document.");
+        return;
+      }
+
+      setQualityAnalysis({
+        quality: result.quality,
+        blur_score: result.blur_score,
+        brightness: result.brightness,
+        issues: result.quality_issues
+          ? JSON.parse(result.quality_issues)
+          : [],
+      });
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+
+  async function handleDelete(documentId) {
+    if (!window.confirm("Delete this document and its stored file?")) {
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+
+    try {
+      const response = await fetch(`/documents/${documentId}`, {
+        method: "DELETE",
+      });
+
+      const result = await readResponse(response);
+
+      setNotice(result.message);
+      await loadDocuments();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+async function handleManualReview(documentId, decision) {
+  setError("");
+  setNotice("");
+  setBusy(true);
+
+  try {
+    const response = await fetch(
+      `/documents/${documentId}/review?decision=${decision}`,
+      {
+        method: "PATCH",
+      }
+    );
+
+    const result = await readResponse(response);
+
+    setNotice(result.message || "Review decision saved.");
+
+    await loadDocuments();
+  } catch (requestError) {
+    setError(requestError.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+return (
+  <main className="page-shell">
+    {/* Sidebar */}
+    <aside className="sidebar">
+      <div className="brand">
+        <div className="brand-logo">V</div>
+        <div>
+          <h2>VERITY</h2>
+          <span>Document Intelligence</span>
+        </div>
+      </div>
+
+      <p className="nav-label">WORKSPACE</p>
+
+      <nav className="sidebar-nav">
+        <button
+          className={activePage === "overview" ? "nav-item active" : "nav-item"}
+          onClick={() => setActivePage("overview")}
+        >
+          Overview
+        </button>
+
+        <button
+          className={activePage === "documents" ? "nav-item active" : "nav-item"}
+          onClick={() => setActivePage("documents")}
+        >
+          Documents
+        </button>
+
+        <button
+          className={activePage === "verification" ? "nav-item active" : "nav-item"}
+          onClick={() => setActivePage("verification")}
+        >
+          Verification
+        </button>
+
+        <button
+          className={activePage === "review" ? "nav-item active" : "nav-item"}
+          onClick={() => setActivePage("review")}
+        >
+          Review Queue
+        </button>
+
+        <button
+          className={activePage === "analytics" ? "nav-item active" : "nav-item"}
+          onClick={() => setActivePage("analytics")}
+        >
+          Analytics
+        </button>
+      </nav>
+
+      <div className="sidebar-footer">
+        <span>DOCUMENT VERIFICATION SYSTEM</span>
+        <p>Secure Workspace</p>
+      </div>
+    </aside>
+
+    {/* Main Content */}
+    <div className="main-content">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">DOCUMENT MANAGEMENT</p>
+          <h1>Document Verification</h1>
+          <p className="subtitle">
+            Upload and manage documents for verification.
+          </p>
+        </div>
+
+        <span className="system-status">
+          <span className="status-dot" />
+          React + FastAPI
+        </span>
+      </header>
+      
+      {activePage === "overview" && (
+        <section className="overview-dashboard">
+          <div className="dashboard-welcome">
+            <div>
+              <p className="eyebrow">WORKSPACE OVERVIEW</p>
+              <h2>Welcome to VERITY</h2>
+              <p>Monitor your document processing and verification activity.</p>
+            </div>
+
+            <button onClick={() => setActivePage("documents")}>
+              + Add Document
+            </button>
+          </div>
+
+          <div className="dashboard-grid">
+            <button
+              className="stat-card"
+              onClick={() => setActivePage("documents")}
+            >
+              <span className="stat-label">Total Documents</span>
+              <strong>{totalDocuments}</strong>
+              <span className="stat-caption">Uploaded files</span>
+            </button>
+
+            <button
+              className="stat-card"
+              onClick={() => setActivePage("verification")}
+            >
+              <span className="stat-label">Verified Documents</span>
+              <strong>{verifiedDocuments}</strong>
+              <span className="stat-caption">Successfully verified</span>
+            </button>
+
+            <button
+              className="stat-card"
+              onClick={() => setActivePage("review")}
+            >
+              <span className="stat-label">Pending Reviews</span>
+              <strong>{reviewDocuments}</strong>
+              <span className="stat-caption">Require attention</span>
+            </button>
+
+            <button
+              className="stat-card"
+              onClick={() => setActivePage("verification")}
+            >
+              <span className="stat-label">Analyzed Documents</span>
+              <strong>{analyzedDocuments}</strong>
+              <span className="stat-caption">Have a verification status</span>
+            </button>
+          </div>
+
+          <section className="panel overview-panel">
+            <div className="section-heading">
+              <div>
+                <h2>Document Types</h2>
+                <p>Uploaded files grouped by format</p>
+              </div>
+            </div>
+
+            {Object.keys(documentTypes).length === 0 ? (
+              <p className="empty-state">No document data available yet.</p>
+            ) : (
+              <div className="type-list">
+                {Object.entries(documentTypes).map(([type, count]) => (
+                  <div className="type-row" key={type}>
+                    <span>{type}</span>
+                    <strong>{count}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="panel overview-panel">
+            <div className="section-heading">
+              <div>
+                <h2>Uploaded Documents</h2>
+                <p>A quick view of your document records</p>
+              </div>
+
+              <button onClick={() => setActivePage("documents")}>
+                View All
+              </button>
+            </div>
+
+            {documents.length === 0 ? (
+              <p className="empty-state">
+                No documents uploaded yet. Start by adding a document.
+              </p>
+            ) : (
+              <div className="overview-document-list">
+                {documents.slice(0, 5).map((doc) => (
+                  <div className="overview-document-row" key={doc.id}>
+                    <div>
+                      <strong>{doc.filename}</strong>
+                      <span>{doc.file_type.replace(".", "").toUpperCase()}</span>
+                    </div>
+
+                    <span className="status-badge">
+                      {doc.verification_status || "Not analyzed"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </section>
+      )}
+      {activePage === "documents" && (
+        <>
+      <section className="panel upload-panel" aria-labelledby="upload-title">
+        <div>
+          <h2 id="upload-title">Add a document</h2>
+          <p>PDF, JPG or PNG · Maximum file size 10 MB</p>
+        </div>
+
+        <form className="upload-form" onSubmit={handleUpload}>
+          <label className="file-picker">
+            <span>
+              {selectedFile ? selectedFile.name : "Choose a file"}
+            </span>
+
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              onChange={(event) =>
+                setSelectedFile(event.target.files?.[0] || null)
+              }
+            />
+          </label>
+
+          <button type="submit" disabled={!selectedFile || busy}>
+            {busy ? "Working..." : "Upload document"}
+          </button>
+        </form>
+      </section>
+
+      {error && (
+        <p className="message error-message" role="alert">
+          {error}
+        </p>
+      )}
+
+      {notice && (
+        <p className="message success-message" role="status">
+          {notice}
+        </p>
+      )}
+
+      {qualityAnalysis && (
+        <section className="panel documents-panel">
+          <div className="section-heading">
+            <div>
+              <h2>Document Quality Analysis</h2>
+              <p>Quality assessment based on blur and brightness</p>
+            </div>
+
+            <span className="status-badge">
+              {qualityAnalysis.quality}
+            </span>
+          </div>
+
+          <div className="quality-details">
+            <p>
+              <strong>Blur Score:</strong>{" "}
+              {Number(qualityAnalysis.blur_score).toFixed(2)}
+            </p>
+
+            <p>
+              <strong>Brightness:</strong>{" "}
+              {Number(qualityAnalysis.brightness).toFixed(2)}
+            </p>
+
+            <div>
+              <strong>Detected Issues:</strong>
+
+              {qualityAnalysis.issues.length === 0 ? (
+                <p>No quality issues detected.</p>
+              ) : (
+                <ul>
+                  {qualityAnalysis.issues.map((issue, index) => (
+                    <li key={index}>{issue}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {expiryAnalysis && (
+        <section className="panel documents-panel">
+          <div className="section-heading">
+            <div>
+              <h2>Expiry Date Analysis</h2>
+              <p>Document expiry information</p>
+            </div>
+
+            <span className="status-badge">
+              {expiryAnalysis.status}
+            </span>
+          </div>
+
+          <div className="quality-details">
+            <p>
+              <strong>Expiry Date:</strong>{" "}
+              {expiryAnalysis.expiry_date || "Not Found"}
+            </p>
+
+            <p>
+              <strong>Status:</strong> {expiryAnalysis.status}
+            </p>
+
+            {expiryAnalysis.status === "Expiry Date Not Found" && (
+              <p>Manual verification is recommended.</p>
+            )}
+          </div>
+        </section>
+      )}
+      {personName && (
+        <section className="panel documents-panel">
+          <div className="section-heading">
+        <div>
+          <h2>Extracted Person Name</h2>
+            <p>Name detected from uploaded document using OCR</p>
+        </div>
+      </div>
+
+      <div className="quality-details">
+        <p>
+          <strong>Person Name:</strong> {personName}
+        </p>
+      </div>
+    </section>
+  )}
+  {documentType && (
+  <section className="panel documents-panel">
+    <div className="section-heading">
+      <div>
+        <h2>Document Type Detection</h2>
+        <p>Document category identified using OCR</p>
+      </div>
+
+      <span className="status-badge">
+        {documentType}
+      </span>
+    </div>
+
+    <div className="quality-details">
+      <p>
+        <strong>Detected Type:</strong> {documentType}
+      </p>
+    </div>
+  </section>
+)}
+    {nameMatchAnalysis && (
+  <section className="panel documents-panel">
+    <div className="section-heading">
+      <div>
+        <h2>Cross-Document Name Matching</h2>
+        <p>Comparison with previously uploaded documents</p>
+      </div>
+
+      <span className="status-badge">
+        {nameMatchAnalysis.status}
+      </span>
+    </div>
+
+    <div className="quality-details">
+      {nameMatchAnalysis.matches.length > 0 && (
+        <>
+          <strong>Matching Names:</strong>
+          <ul>
+            {nameMatchAnalysis.matches.map((name, index) => (
+              <li key={index}>{name}</li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {nameMatchAnalysis.mismatches.length > 0 && (
+        <>
+          <strong>Mismatching Names:</strong>
+          <ul>
+            {nameMatchAnalysis.mismatches.map((name, index) => (
+              <li key={index}>{name}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  </section>
+)}
+      {riskAnalysis && (
+        <section className="panel documents-panel">
+          <div className="section-heading">
+            <div>
+              <h2>Document Risk Analysis</h2>
+              <p>Rule-based document risk assessment</p>
+            </div>
+
+            <span className="status-badge">
+              {riskAnalysis.risk_level}
+            </span>
+          </div>
+
+          <div className="quality-details">
+            <h3>
+              Risk Score: {riskAnalysis.risk_score}/100
+            </h3>
+
+            <p>
+              <strong>Risk Level:</strong>{" "}
+              {riskAnalysis.risk_level}
+            </p>
+
+            <div>
+              <strong>Risk Factors:</strong>
+
+              {riskAnalysis.risk_factors.length > 0 ? (
+                <ul>
+                  {riskAnalysis.risk_factors.map((factor, index) => (
+                    <li key={index}>{factor}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p>No risk factors detected.</p>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+      {verificationSummary && (
+  <section className="panel documents-panel">
+    <div className="section-heading">
+      <div>
+        <h2>Final Verification Summary</h2>
+        <p>Overall document verification result</p>
+      </div>
+
+      <span className="status-badge">
+        {verificationSummary.verification_status}
+      </span>
+    </div>
+
+    <div className="quality-details">
+      <strong>Verification Issues:</strong>
+
+      {verificationSummary.verification_issues.length > 0 ? (
+        <ul>
+          {verificationSummary.verification_issues.map((issue, index) => (
+            <li key={index}>{issue}</li>
+          ))}
+        </ul>
+      ) : (
+        <p>No major issues detected. Manual verification is still recommended.</p>
+      )}
+    </div>
+  </section>
+)}
+      {extractedText && (
+        <section className="panel documents-panel">
+          <div className="section-heading">
+            <div>
+              <h2>Extracted Document Text</h2>
+              <p>
+                {textDocumentName ||
+                  "Text detected by OCR from your uploaded document"}
+              </p>
+            </div>
+          </div>
+
+          <pre className="extracted-text">{extractedText}</pre>
+        </section>
+      )}
+
+      <section
+        className="panel documents-panel"
+        aria-labelledby="documents-title"
+      >
+        <div className="section-heading">
+          <div>
+            <h2 id="documents-title">Documents</h2>
+            <p>Your uploaded files and verification status</p>
+          </div>
+
+          <span className="document-count">{documents.length}</span>
+        </div>
+
+        {loading ? (
+          <p className="empty-state">Loading documents...</p>
+        ) : documents.length === 0 ? (
+          <p className="empty-state">No documents uploaded yet.</p>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">File name</th>
+                  <th scope="col">Type</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">Uploaded</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Verification</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {documents.map((document) => (
+                  <tr key={document.id}>
+                    <td className="filename">{document.filename}</td>
+
+                    <td>
+                      {document.file_type.replace(".", "").toUpperCase()}
+                    </td>
+
+                    <td>{formatFileSize(document.file_size)}</td>
+                    <td>{document.upload_date}</td>
+
+                    <td>
+                      <span className="status-badge">
+                        {document.status}
+                      </span>
+                    </td>
+
+                    <td>
+                      <span className="status-badge">
+                        {document.verification_status || "Not analyzed"}
+                      </span>
+                    </td>
+
+                    <td className="action-cell">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          handleViewText(document.id, document.filename)
+                        }
+                      >
+                        View Text
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleViewQuality(document.id)}
+                      >
+                        View Quality
+                      </button>
+
+                      <button
+                        className="delete-button"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleDelete(document.id)}
+                        aria-label={`Delete ${document.filename}`}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+              </>
+      )}
+
+      {activePage === "verification" && (
+        <section className="verification-page">
+          <div className="dashboard-welcome">
+            <div>
+              <p className="eyebrow">VERIFICATION CENTER</p>
+              <h2>Document Verification</h2>
+              <p>Review the verification status of uploaded documents.</p>
+            </div>
+          </div>
+
+          <div className="dashboard-grid">
+            <div className="stat-card">
+              <span className="stat-label">Total Documents</span>
+              <strong>{totalDocuments}</strong>
+              <span className="stat-caption">All uploaded records</span>
+            </div>
+
+            <div className="stat-card">
+              <span className="stat-label">Verified</span>
+              <strong>{verifiedDocuments}</strong>
+              <span className="stat-caption">Verified records</span>
+            </div>
+
+            <div className="stat-card">
+              <span className="stat-label">Needs Review</span>
+              <strong>{reviewDocuments}</strong>
+              <span className="stat-caption">Require manual attention</span>
+            </div>
+
+            <div className="stat-card">
+              <span className="stat-label">Analyzed</span>
+              <strong>{analyzedDocuments}</strong>
+              <span className="stat-caption">Processed records</span>
+            </div>
+          </div>
+
+          <section className="panel">
+            <div className="section-heading">
+              <div>
+                <h2>Verification Records</h2>
+                <p>Document-wise verification status</p>
+              </div>
+              <span className="document-count">{documents.length}</span>
+            </div>
+
+            {loading ? (
+              <p className="empty-state">Loading verification records...</p>
+            ) : documents.length === 0 ? (
+              <p className="empty-state">No documents available for verification.</p>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Document</th>
+                      <th>File Type</th>
+                      <th>Upload Date</th>
+                      <th>Verification Status</th>
+                      <th>Manual Review</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {documents.map((doc) => (
+                      <tr key={doc.id}>
+                        <td className="filename">{doc.filename}</td>
+                        <td>{doc.file_type.replace(".", "").toUpperCase()}</td>
+                        <td>{doc.upload_date}</td>
+                        <td>
+                          <span className="status-badge">
+                            {doc.verification_status || "Not analyzed"}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="status-badge">
+                            {doc.manual_review_status || "Pending"}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleViewText(doc.id, doc.filename)}
+                          >
+                            View Details
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+                    {extractedText && (
+            <section className="panel">
+              <div className="section-heading">
+                <div>
+                  <h2>Document Details</h2>
+                  <p>{textDocumentName}</p>
+                </div>
+              </div>
+
+              <div className="extracted-text">
+                <pre>{extractedText}</pre>
+              </div>
+            </section>
+          )}
+        </section>
+      )}
+      
+
+      {activePage === "review" && (
+        <section className="verification-page">
+          <div className="dashboard-welcome">
+            <div>
+              <p className="eyebrow">ACTION REQUIRED</p>
+              <h2>Review Queue</h2>
+              <p>
+                Documents that need manual verification and attention.
+              </p>
+            </div>
+          </div>
+
+          <div className="dashboard-grid">
+            <div className="stat-card">
+              <span className="stat-label">Pending Reviews</span>
+              <strong>{reviewDocuments}</strong>
+              <span className="stat-caption">Awaiting attention</span>
+            </div>
+
+            <div className="stat-card">
+              <span className="stat-label">Total Documents</span>
+              <strong>{totalDocuments}</strong>
+              <span className="stat-caption">Uploaded records</span>
+            </div>
+          </div>
+
+          <section className="panel">
+            <div className="section-heading">
+              <div>
+                <h2>Documents Awaiting Review</h2>
+                <p>Review documents individually before making a decision.</p>
+              </div>
+              <span className="document-count">{reviewDocuments}</span>
+            </div>
+
+            {documents.filter((doc) =>
+              ["needs review", "verification pending"].includes(
+                (doc.verification_status || "").toLowerCase()
+              ) &&
+              (doc.manual_review_status || "Pending").toLowerCase() === "pending"
+              )
+              .length === 0 ? (
+              <p className="empty-state">
+                No documents are waiting for review.
+              </p>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Document</th>
+                      <th>Upload Date</th>
+                      <th>Verification</th>
+                      <th>Review Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {documents
+                      .filter((doc) =>
+                        ["needs review", "verification pending"].includes(
+                          (doc.verification_status || "").toLowerCase()
+                        ) &&
+                        (doc.manual_review_status || "Pending").toLowerCase() === "pending"
+                        )
+                    
+                      .map((doc) => (
+                        <tr key={doc.id}>
+                          <td className="filename">{doc.filename}</td>
+                          <td>{doc.upload_date}</td>
+                          <td>
+                            <span className="status-badge">
+                              {doc.verification_status}
+                            </span>
+                          </td>
+
+                           <td>
+                              <span className="status-badge">
+                                {doc.manual_review_status || "Pending"}
+                              </span>
+                           </td>
+
+                          <td>
+                            <div className="review-actions">
+                              <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleViewText(doc.id, doc.filename)}
+                              >
+                            View Details
+                              </button>
+
+                              <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleManualReview(doc.id, "Approved")}
+                              >
+                              Approve
+                              </button>
+
+                              <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleManualReview(doc.id, "Rejected")}
+                              >
+                              Reject
+                              </button>
+                            </div>
+                         </td>
+
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {extractedText && (
+            <section className="panel">
+              <div className="section-heading">
+                <div>
+                  <h2>Document Details</h2>
+                  <p>{textDocumentName}</p>
+                </div>
+              </div>
+
+              <div className="extracted-text">
+                <pre>{extractedText}</pre>
+              </div>
+            </section>
+          )}
+        </section>
+      )}
+
+
+       </div>
+    </main>
+  );
+}
+
+export default App;

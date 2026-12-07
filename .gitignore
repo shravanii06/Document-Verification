@@ -1,0 +1,23 @@
+# Node
+node_modules/
+frontend/dist/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local configuration and generated database files
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.db
+backend/uploads/
+
+# Editor and OS files
+.vscode/
+.DS_Store
+Thumbs.db
