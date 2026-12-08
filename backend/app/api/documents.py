@@ -116,8 +116,9 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8)
 
 
+
 class LoginRequest(BaseModel):
-    username: str
+    email: str
     password: str
 
 
@@ -128,7 +129,7 @@ def register(data: RegisterRequest):
 
 @auth_router.post("/login")
 def login(data: LoginRequest):
-    return login_user(data.username, data.password)
+    return login_user(data.email, data.password)
 
 
 @auth_router.get("/me")

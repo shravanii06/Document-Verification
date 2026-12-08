@@ -33,15 +33,16 @@ def register_user(username, email, password, role="User"):
         raise HTTPException(status_code=409, detail="Username or email already exists")
 
 
-def login_user(username, password):
+
+def login_user(email, password):
     with sqlite3.connect(DATABASE_PATH) as db:
         db.row_factory = sqlite3.Row
         user = db.execute(
-            "SELECT * FROM users WHERE username = ?", (username,)
+            "SELECT * FROM users WHERE email = ?", (email.strip().lower(),)
         ).fetchone()
 
     if not user or not password_hash.verify(password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Invalid username or password")
+        raise HTTPException(status_code=401, detail="Invalid email or password")
 
     token = jwt.encode(
         {
@@ -53,7 +54,6 @@ def login_user(username, password):
         algorithm=ALGORITHM,
     )
     return {"access_token": token, "token_type": "bearer", "role": user["role"]}
-
 
 def get_current_user(authorization: str = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):

@@ -52,7 +52,7 @@ function App() {
   const [activePage, setActivePage] = useState("overview");
   const [activeRole, setActiveRole] = useState(null);
   const [accessToken, setAccessToken] = useState(localStorage.getItem("verity_token") || "");
-  const [loginData, setLoginData] = useState({ username: "", password: "" });
+  const [loginData, setLoginData] = useState({ email: "", password: "" });
 
   const loadDocuments = useCallback(async () => {
     setError("");
@@ -320,32 +320,95 @@ async function handleLogin(event) {
     setError(err.message);
   }
 }
+
 if (!accessToken) {
   return (
-    <main className="page-shell">
-      <section className="panel">
-        <h1>VERITY Login</h1>
-        <form onSubmit={handleLogin}>
-          <input
-            placeholder="Username"
-            value={loginData.username}
-            onChange={(e) => setLoginData({...loginData, username: e.target.value})}
-            required
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            value={loginData.password}
-            onChange={(e) => setLoginData({...loginData, password: e.target.value})}
-            required
-          />
-          <button type="submit">Sign In</button>
-        </form>
-        {error && <p>{error}</p>}
+    <main className="login-shell">
+      <section className="login-layout">
+        <div className="login-showcase">
+          <div className="login-brand">
+            <div className="login-logo">V</div>
+            <div>
+              <strong>VERITY</strong>
+              <span>DOCUMENT INTELLIGENCE</span>
+            </div>
+          </div>
+
+          <div className="showcase-content">
+            <span className="showcase-tag">SMART DOCUMENT VERIFICATION</span>
+            <h1>Trust every<br /><span>document.</span></h1>
+            <p>
+              Intelligent document analysis, authenticity indicators
+              and secure document management — all in one workspace.
+            </p>
+
+            <div className="showcase-features">
+              <div><span>01</span><div><b>AI-powered analysis</b><small>Smart classification and text extraction</small></div></div>
+              <div><span>02</span><div><b>Risk intelligence</b><small>Expiry, quality and fraud indicators</small></div></div>
+              <div><span>03</span><div><b>Secure workspace</b><small>Centralized document management</small></div></div>
+            </div>
+          </div>
+
+          <div className="showcase-footer">
+            <span>VERITY · DOCUMENT INTELLIGENCE PLATFORM</span>
+            <span>BUILT FOR TRUST</span>
+          </div>
+          <div className="login-orb orb-one"></div>
+          <div className="login-orb orb-two"></div>
+        </div>
+
+        <div className="login-right">
+          <div className="login-topline">
+            <span>WELCOME BACK</span>
+            <span className="secure-label">● SECURE ACCESS</span>
+          </div>
+
+          <div className="login-form-wrap">
+            <div className="login-symbol">✦</div>
+            <h2>Sign in to VERITY</h2>
+            <p className="login-description">
+              Access your document verification workspace.
+            </p>
+
+            <form onSubmit={handleLogin}>
+              <label>Email</label>
+              <input
+              type="email"
+              placeholder="Enter your email"
+              value={loginData.email}
+              onChange={(e) => setLoginData({ ...loginData, email: e.target.value })}
+              required
+              />
+
+              <label>Password</label>
+              <input
+                type="password"
+                placeholder="Enter your password"
+                value={loginData.password}
+                onChange={(e) => setLoginData({...loginData, password: e.target.value})}
+                required
+              />
+
+              {error && <p className="login-error">{error}</p>}
+
+              <button type="submit">Sign in to workspace <span>→</span></button>
+            </form>
+
+            <div className="login-security">
+              <span>▣</span>
+              Your session is protected with secure authentication.
+            </div>
+          </div>
+
+          <div className="login-copyright">
+            © 2026 VERITY · Intelligent Document Verification
+          </div>
+        </div>
       </section>
     </main>
   );
 }
+
 return (
   <main className="page-shell">
     {/* Sidebar */}
