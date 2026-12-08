@@ -3,6 +3,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from io import BytesIO
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
 
 import re
 from datetime import datetime, date
@@ -66,6 +68,16 @@ def upload_document(filename: str, content: bytes) -> dict:
     quality_result = analyze_document_quality(content)
     quality_issues = json.dumps(quality_result["issues"])
     extracted_text = extract_text(content, extension)
+    qr_result = extract_qr_code(content)
+    qr_code_data = json.dumps([
+        {
+            "page": qr["page"],
+            "data": qr["data"]
+        }
+        for qr in qr_result["qr_codes"]
+    ])
+
+    qr_verification_status = qr_result["status"]
     expiry_result = detect_expiry_date(extracted_text)
     risk_result = analyze_document_risk(quality_result, expiry_result)
     person_name = extract_person_name(extracted_text)
@@ -123,6 +135,8 @@ def upload_document(filename: str, content: bytes) -> dict:
             person_name=person_name,
             document_type=document_type,
             verification_status=verification_result["verification_status"],
+            qr_code_data=qr_code_data,
+            qr_verification_status=qr_verification_status
         )
     except Exception:
         file_path.unlink(missing_ok=True)
@@ -167,9 +181,17 @@ def upload_document(filename: str, content: bytes) -> dict:
         "expiry_analysis": expiry_result,
         "risk_analysis": risk_result,
         "person_name": person_name,
+        "document_type": document_type,
         "name_match_analysis": name_match_result,
         "verification_summary": verification_result,
-        "visual_analysis": visual_analysis
+        "visual_analysis": visual_analysis,
+        "qr_analysis": {
+            "status": qr_verification_status,
+            "count": len(qr_result["qr_codes"]),
+            "pages": sorted(set(
+                qr["page"] for qr in qr_result["qr_codes"]
+            ))
+        }
     }
 
 def get_document(document_id: int) -> dict:
@@ -277,60 +299,201 @@ def extract_text(content: bytes, extension: str) -> str:
     return extracted_text.strip()
 
 
+
+
+def _decode_qr_from_image(
+    image: np.ndarray,
+    page_number: int,
+    detected_codes: list,
+    seen_codes: set
+) -> None:
+    """Decode one or multiple QR codes from an image."""
+
+    detector = cv2.QRCodeDetector()
+
+    candidates = [image]
+
+    # Grayscale preprocessing
+    if len(image.shape) == 3:
+        gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+        candidates.append(gray)
+    else:
+        gray = image
+
+    # Adaptive threshold preprocessing
+    threshold = cv2.adaptiveThreshold(
+        gray,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY,
+        31,
+        10
+    )
+    candidates.append(threshold)
+
+    for candidate in candidates:
+        try:
+            success, decoded_info, points, _ = (
+                detector.detectAndDecodeMulti(candidate)
+            )
+
+            if success and decoded_info:
+                for data in decoded_info:
+                    if data:
+                        key = (page_number, data)
+
+                        if key not in seen_codes:
+                            seen_codes.add(key)
+                            detected_codes.append({
+                                "page": page_number,
+                                "data": data
+                            })
+
+        except cv2.error:
+            pass
+
+        try:
+            data, points, _ = detector.detectAndDecode(candidate)
+
+            if data:
+                key = (page_number, data)
+
+                if key not in seen_codes:
+                    seen_codes.add(key)
+                    detected_codes.append({
+                        "page": page_number,
+                        "data": data
+                    })
+
+        except cv2.error:
+            pass
+
+
 def extract_qr_code(content: bytes) -> dict:
-    images = []
+    detected_codes = []
+    seen_codes = set()
 
     if content.startswith(b"%PDF-"):
         pdf = fitz.open(stream=content, filetype="pdf")
 
         try:
-            for page in pdf:
+            for page_number, page in enumerate(pdf, start=1):
                 pix = page.get_pixmap(
-                    dpi=200,
+                    dpi=300,
                     alpha=False
                 )
-                image = Image.open(
-                    BytesIO(pix.tobytes("png"))
-                ).convert("RGB")
-                images.append(np.array(image))
+
+                image = np.array(
+                    Image.open(
+                        BytesIO(pix.tobytes("png"))
+                    ).convert("RGB")
+                )
+
+                _decode_qr_from_image(
+                    image,
+                    page_number,
+                    detected_codes,
+                    seen_codes
+                )
+                height, width = image.shape[:2]
+
+                for rows, columns in [(2, 2), (3, 3)]:
+                    tile_height = int(height / rows)
+                    tile_width = int(width / columns)
+
+                    for row in range(rows):
+                        for column in range(columns):
+
+                            y1 = max(
+                                0,
+                                int(row * tile_height - tile_height * 0.15)
+                            )
+                            x1 = max(
+                                0,
+                                int(column * tile_width - tile_width * 0.15)
+                            )
+
+                            y2 = min(
+                                height,
+                                int((row + 1) * tile_height + tile_height * 0.15)
+                            )
+                            x2 = min(
+                                width,
+                                int((column + 1) * tile_width + tile_width * 0.15)
+                            )
+
+                            tile = image[y1:y2, x1:x2]
+
+                            if tile.size:
+                                _decode_qr_from_image(
+                                    tile,
+                                    page_number,
+                                    detected_codes,
+                                    seen_codes
+                                )
+                labels = [
+                    "Scan to Verify",
+                    "Scan to Verify QR",
+                    "Scan QR",
+                    "Verify QR",
+                    "QR Code",
+                    "Scan Here"
+                ]
+
+                for label_text in labels:
+                    label_positions = page.search_for(label_text)
+
+                    for label in label_positions:
+
+                        region = fitz.Rect(
+                            max(0, label.x0 - 60),
+                            max(0, label.y0 - 30),
+                            min(page.rect.width, label.x1 + 60),
+                            min(page.rect.height, label.y1 + 180)
+                        )
+
+                        cropped_pix = page.get_pixmap(
+                            matrix=fitz.Matrix(5, 5),
+                            clip=region,
+                            alpha=False
+                        )
+
+                        cropped_image = np.array(
+                            Image.open(
+                                BytesIO(cropped_pix.tobytes("png"))
+                            ).convert("RGB")
+                        )
+
+                        _decode_qr_from_image(
+                            cropped_image,
+                            page_number,
+                            detected_codes,
+                            seen_codes
+                        )
+
         finally:
             pdf.close()
 
     else:
-        image = Image.open(BytesIO(content)).convert("RGB")
-        images.append(np.array(image))
+        image = np.array(
+            Image.open(BytesIO(content)).convert("RGB")
+        )
 
-    detector = cv2.QRCodeDetector()
-    detected_codes = []
-
-    for page_number, image in enumerate(images, start=1):
-        success, decoded_info, points, _ = detector.detectAndDecodeMulti(image)
-        if success:
-            for data in decoded_info:
-                if data:
-                    detected_codes.append({
-                        "page": page_number,
-                        "data": data
-                        })
-                else:
-                    data, points, _ = detector.detectAndDecode(image)
-
-        if data:
-            detected_codes.append({
-            "page": page_number,
-            "data": data
-        })
-
-        if data:
-            detected_codes.append({
-                "page": page_number,
-                "data": data
-            })
+        _decode_qr_from_image(
+            image,
+            1,
+            detected_codes,
+            seen_codes
+        )
 
     return {
         "qr_found": bool(detected_codes),
         "qr_codes": detected_codes,
-        "status": "QR Code Found" if detected_codes else "QR Code Not Found"
+        "status": (
+            "QR Code Found"
+            if detected_codes
+            else "QR Code Not Found"
+        )
     }
 
 def generate_perceptual_hashes(content: bytes) -> list:
@@ -498,25 +661,42 @@ def prepare_existing_visual_hashes(existing_documents: list) -> list:
 
     return existing_documents
 
+TRAINING_DATA = [
+    ("internship offer letter joining date company position", "Offer Letter"),
+    ("job offer employment salary appointment letter", "Offer Letter"),
+    ("congratulations selected internship offer", "Offer Letter"),
+    ("certificate successfully completed course", "Certificate"),
+    ("this is to certify awarded completion training", "Certificate"),
+    ("participation certificate achievement", "Certificate"),
+    ("university marksheet semester examination grades", "Marksheet"),
+    ("statement of marks subject grades result", "Marksheet"),
+    ("academic transcript semester percentage", "Marksheet"),
+    ("aadhaar identity proof date of birth address", "Identity Proof"),
+    ("government identity card identification number", "Identity Proof"),
+    ("proof of identity name address photograph", "Identity Proof"),
+    ("invoice payment receipt bill amount", "Other"),
+    ("application form details submitted", "Other"),
+    ("document reference information details", "Other"),
+]
+
+_model_vectorizer = TfidfVectorizer(ngram_range=(1, 2))
+_model_classifier = LogisticRegression(max_iter=1000)
+
+_X = [item[0] for item in TRAINING_DATA]
+_y = [item[1] for item in TRAINING_DATA]
+
+_model_classifier.fit(_model_vectorizer.fit_transform(_X), _y)
+
+
 def detect_document_type(extracted_text):
-    if not extracted_text:
+    if not extracted_text or len(extracted_text.strip()) < 10:
         return "Unknown"
 
-    text = extracted_text.lower()
+    features = _model_vectorizer.transform([extracted_text.lower()])
+    probabilities = _model_classifier.predict_proba(features)[0]
+    best_index = probabilities.argmax()
 
-    if "offer letter" in text or "internship offer" in text:
-        return "Offer Letter"
-
-    elif "certificate" in text or "successfully completed" in text:
-        return "Certificate"
-
-    elif "marksheet" in text or "semester" in text:
-        return "Marksheet"
-
-    elif "aadhaar" in text or "identity card" in text:
-        return "Identity Proof"
-
-    return "Other"
+    return _model_classifier.classes_[best_index]
 def detect_expiry_date(extracted_text: str) -> dict:
     patterns = [
         r"(?:expiry date|date of expiry|expires on|valid until|valid till)\s*[:\-]?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})",

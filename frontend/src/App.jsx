@@ -6,10 +6,19 @@ function getErrorMessage(body, status) {
 }
 
 async function readResponse(response) {
-  const body = await response.json();
-  if (!response.ok) {
-    throw new Error(getErrorMessage(body, response.status));
+  const text = await response.text();
+  let body = {};
+
+  try {
+    body = text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error("Invalid server response. Please try again.");
   }
+
+  if (!response.ok) {
+    throw new Error(body?.detail || `Request failed (${response.status})`);
+  }
+
   return body;
 }
 
@@ -22,6 +31,10 @@ function formatFileSize(size) {
 function App() {
   const [documents, setDocuments] = useState([]);
   const [selectedFile, setSelectedFile] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sortOrder, setSortOrder] = useState("newest");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -32,11 +45,14 @@ function App() {
   const [verificationSummary, setVerificationSummary] = useState(null);
   const [qualityAnalysis, setQualityAnalysis] = useState(null);
   const [expiryAnalysis, setExpiryAnalysis] = useState(null);
+  const [qrAnalysis, setQrAnalysis] = useState(null);
   const [riskAnalysis, setRiskAnalysis] = useState(null);
   const [personName, setPersonName] = useState(null);
   const [nameMatchAnalysis, setNameMatchAnalysis] = useState(null);
   const [activePage, setActivePage] = useState("overview");
-  const [activeRole, setActiveRole] = useState("Admin");
+  const [activeRole, setActiveRole] = useState(null);
+  const [accessToken, setAccessToken] = useState(localStorage.getItem("verity_token") || "");
+  const [loginData, setLoginData] = useState({ username: "", password: "" });
 
   const loadDocuments = useCallback(async () => {
     setError("");
@@ -82,6 +98,41 @@ function App() {
     counts[type] = (counts[type] || 0) + 1;
     return counts;
   }, {});
+  const filteredDocuments = documents
+  .filter((doc) => {
+    const matchesSearch = (doc.filename || "")
+      .toLowerCase()
+      .includes(searchQuery.toLowerCase());
+
+    const fileType = (doc.file_type || "")
+      .replace(".", "")
+      .toUpperCase();
+
+    const matchesType =
+      typeFilter === "all" || fileType === typeFilter;
+
+    const verification = (
+      doc.verification_status || "not analyzed"
+    ).toLowerCase();
+
+    const matchesStatus =
+      statusFilter === "all" ||
+      (statusFilter === "verified" && verification === "verified") ||
+      (statusFilter === "review" &&
+        ["needs review", "verification pending"].includes(verification)) ||
+      (statusFilter === "pending" &&
+        ["not analyzed", "pending"].includes(verification));
+
+    return matchesSearch && matchesType && matchesStatus;
+  })
+  .sort((a, b) => {
+    const dateA = new Date(a.upload_date).getTime() || 0;
+    const dateB = new Date(b.upload_date).getTime() || 0;
+
+    return sortOrder === "newest"
+      ? dateB - dateA
+      : dateA - dateB;
+  });
 
 
   async function handleUpload(event) {
@@ -103,6 +154,7 @@ function App() {
     setNameMatchAnalysis(null);
     setDocumentType(null);
     setVerificationSummary(null);
+    setQrAnalysis(null);
 
     try {
       const formData = new FormData();
@@ -119,6 +171,7 @@ function App() {
 
       setQualityAnalysis(result.quality_analysis);
       setExpiryAnalysis(result.expiry_analysis);
+      setQrAnalysis(result.qr_analysis);
       setRiskAnalysis(result.risk_analysis);
       setPersonName(result.person_name);
       setDocumentType(result.document_type);
@@ -141,22 +194,36 @@ function App() {
   }
 
 
-  async function handleViewText(documentId, filename) {
-    setError("");
-    setExtractedText("");
-    setTextDocumentName(filename);
+  
+async function handleViewText(documentId, filename) {
+  setError("");
+  setExtractedText("");
+  setTextDocumentName(filename);
+  setQrAnalysis(null);
 
-    try {
-      const response = await fetch(`/documents/${documentId}`);
-      const result = await readResponse(response);
+  try {
+    const response = await fetch(`/documents/${documentId}`);
+    const result = await readResponse(response);
 
-      setExtractedText(
-        result.extracted_text || "No text could be extracted."
-      );
-    } catch (requestError) {
-      setError(requestError.message);
-    }
+    setExtractedText(
+      result.extracted_text || "No text could be extracted."
+    );
+
+    const qrCodes = result.qr_code_data
+      ? JSON.parse(result.qr_code_data)
+      : [];
+
+    setQrAnalysis({
+      status: result.qr_verification_status || "QR Code Not Found",
+      count: qrCodes.length,
+      pages: [...new Set(
+        qrCodes.map((qr) => qr.page).filter(Boolean)
+      )].sort((a, b) => a - b),
+    });
+  } catch (requestError) {
+    setError(requestError.message);
   }
+}
 
   async function handleViewQuality(documentId) {
     setError("");
@@ -219,13 +286,14 @@ async function handleManualReview(documentId, decision) {
       `/documents/${documentId}/review?decision=${decision}`,
       {
         method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
       }
     );
 
     const result = await readResponse(response);
-
     setNotice(result.message || "Review decision saved.");
-
     await loadDocuments();
   } catch (requestError) {
     setError(requestError.message);
@@ -233,7 +301,51 @@ async function handleManualReview(documentId, decision) {
     setBusy(false);
   }
 }
+async function handleLogin(event) {
+  event.preventDefault();
+  setError("");
 
+  try {
+    const response = await fetch("/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(loginData),
+    });
+
+    const result = await readResponse(response);
+    localStorage.setItem("verity_token", result.access_token);
+    setAccessToken(result.access_token);
+    setActiveRole(result.role);
+  } catch (err) {
+    setError(err.message);
+  }
+}
+if (!accessToken) {
+  return (
+    <main className="page-shell">
+      <section className="panel">
+        <h1>VERITY Login</h1>
+        <form onSubmit={handleLogin}>
+          <input
+            placeholder="Username"
+            value={loginData.username}
+            onChange={(e) => setLoginData({...loginData, username: e.target.value})}
+            required
+          />
+          <input
+            type="password"
+            placeholder="Password"
+            value={loginData.password}
+            onChange={(e) => setLoginData({...loginData, password: e.target.value})}
+            required
+          />
+          <button type="submit">Sign In</button>
+        </form>
+        {error && <p>{error}</p>}
+      </section>
+    </main>
+  );
+}
 return (
   <main className="page-shell">
     {/* Sidebar */}
@@ -291,7 +403,6 @@ return (
       </div>
     </aside>
 
-    {/* Main Content */}
     <div className="main-content">
       <header className="page-header">
         <div>
@@ -528,6 +639,32 @@ return (
           </div>
         </section>
       )}
+      {qrAnalysis && (
+        <section className="panel documents-panel">
+        <div className="section-heading">
+          <div>
+            <h2>QR Code Analysis</h2>
+            <p>Automatic QR code detection results</p>
+          </div>
+          <span className="status-badge">
+            {qrAnalysis.status}
+            </span>
+          </div>
+
+          <div className="quality-details">
+            <p>
+              <strong>QR Codes Found:</strong> {qrAnalysis.count}
+            </p>
+
+            <p>
+              <strong>Pages:</strong>{" "}
+              {qrAnalysis.pages?.length
+              ? qrAnalysis.pages.join(", ")
+              : "Not Found"}
+            </p>
+          </div>
+          </section>
+        )}
       {personName && (
         <section className="panel documents-panel">
           <div className="section-heading">
@@ -685,100 +822,122 @@ return (
         </section>
       )}
 
-      <section
-        className="panel documents-panel"
-        aria-labelledby="documents-title"
-      >
-        <div className="section-heading">
-          <div>
-            <h2 id="documents-title">Documents</h2>
-            <p>Your uploaded files and verification status</p>
+<section className="vault-section">
+  <div className="vault-heading">
+    <div>
+      <p className="eyebrow">YOUR DIGITAL LIBRARY</p>
+      <h2>My Documents</h2>
+      <p>All your uploaded documents in one secure workspace.</p>
+    </div>
+    <span className="document-count">
+      {filteredDocuments.length} Documents
+    </span>
+  </div>
+
+  <div className="vault-toolbar">
+    <input
+      type="search"
+      placeholder="Search documents by name..."
+      value={searchQuery}
+      onChange={(e) => setSearchQuery(e.target.value)}
+    />
+
+    <select
+      value={typeFilter}
+      onChange={(e) => setTypeFilter(e.target.value)}
+    >
+      <option value="all">All file types</option>
+      {[...new Set(documents.map((doc) =>
+        (doc.file_type || "").replace(".", "").toUpperCase()
+      ))].filter(Boolean).map((type) => (
+        <option key={type} value={type}>{type}</option>
+      ))}
+    </select>
+
+    <select
+      value={statusFilter}
+      onChange={(e) => setStatusFilter(e.target.value)}
+    >
+      <option value="all">All statuses</option>
+      <option value="verified">Verified</option>
+      <option value="review">Needs review</option>
+      <option value="pending">Pending</option>
+    </select>
+
+    <select
+      value={sortOrder}
+      onChange={(e) => setSortOrder(e.target.value)}
+    >
+      <option value="newest">Newest first</option>
+      <option value="oldest">Oldest first</option>
+    </select>
+  </div>
+
+  {loading ? (
+    <p className="empty-state">Loading your documents...</p>
+  ) : filteredDocuments.length === 0 ? (
+    <div className="vault-empty">
+      <h3>No documents found</h3>
+      <p>Upload a document or change your search and filters.</p>
+    </div>
+  ) : (
+    <div className="vault-grid">
+      {filteredDocuments.map((doc) => (
+        <article className="vault-card" key={doc.id}>
+          <div className="vault-card-top">
+            <div className="file-icon">
+              {(doc.file_type || "").toLowerCase() === ".pdf"
+                ? "PDF"
+                : "IMG"}
+            </div>
+            <span className="status-badge">
+              {doc.verification_status || "Not analyzed"}
+            </span>
           </div>
 
-          <span className="document-count">{documents.length}</span>
-        </div>
+          <h3 title={doc.filename}>{doc.filename}</h3>
 
-        {loading ? (
-          <p className="empty-state">Loading documents...</p>
-        ) : documents.length === 0 ? (
-          <p className="empty-state">No documents uploaded yet.</p>
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">File name</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">Size</th>
-                  <th scope="col">Uploaded</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Verification</th>
-                  <th scope="col">
-                    <span className="visually-hidden">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-
-              <tbody>
-                {documents.map((document) => (
-                  <tr key={document.id}>
-                    <td className="filename">{document.filename}</td>
-
-                    <td>
-                      {document.file_type.replace(".", "").toUpperCase()}
-                    </td>
-
-                    <td>{formatFileSize(document.file_size)}</td>
-                    <td>{document.upload_date}</td>
-
-                    <td>
-                      <span className="status-badge">
-                        {document.status}
-                      </span>
-                    </td>
-
-                    <td>
-                      <span className="status-badge">
-                        {document.verification_status || "Not analyzed"}
-                      </span>
-                    </td>
-
-                    <td className="action-cell">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          handleViewText(document.id, document.filename)
-                        }
-                      >
-                        View Text
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleViewQuality(document.id)}
-                      >
-                        View Quality
-                      </button>
-
-                      <button
-                        className="delete-button"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleDelete(document.id)}
-                        aria-label={`Delete ${document.filename}`}
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="vault-meta">
+            <span>{(doc.file_type || "").replace(".", "").toUpperCase()}</span>
+            <span>{formatFileSize(doc.file_size || 0)}</span>
           </div>
-        )}
-      </section>
+
+          <p className="vault-date">
+            Uploaded: {doc.upload_date}
+          </p>
+
+          <div className="vault-actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleViewText(doc.id, doc.filename)}
+            >
+              View Details
+            </button>
+
+            <button
+              type="button"
+              className="secondary-action"
+              disabled={busy}
+              onClick={() => handleViewQuality(doc.id)}
+            >
+              Quality
+            </button>
+
+            <button
+              type="button"
+              className="delete-button"
+              disabled={busy}
+              onClick={() => handleDelete(doc.id)}
+            >
+              Delete
+            </button>
+          </div>
+        </article>
+      ))}
+    </div>
+  )}
+</section>
               </>
       )}
 

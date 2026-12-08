@@ -12,6 +12,7 @@ def get_connection() -> sqlite3.Connection:
     return connection
 
 
+
 def initialize_database() -> None:
     with closing(get_connection()) as connection:
         with connection:
@@ -57,7 +58,8 @@ def initialize_database() -> None:
                     connection.execute(
                         f"ALTER TABLE documents ADD COLUMN {column_name} {column_type}"
                     )
-        connection.execute(
+
+            connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS document_matches (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -76,13 +78,24 @@ def initialize_database() -> None:
                 """
             )
 
-        connection.execute(
+            connection.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_document_matches_document
                 ON document_matches(document_id)
                 """
             )
-
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT UNIQUE NOT NULL,
+                    email TEXT UNIQUE NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'User',
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
 
 def find_by_hash(file_hash: str) -> Optional[Dict[str, object]]:
     with closing(get_connection()) as connection:
@@ -110,7 +123,9 @@ def create_document(
     quality_issues: str,
     person_name: Optional[str],
     document_type: Optional[str] = None,
-    verification_status: Optional[str] = None
+    verification_status: Optional[str] = None,
+    qr_code_data: Optional[str] = None,
+    qr_verification_status: Optional[str] = None
 ) -> int:
     with closing(get_connection()) as connection:
         with connection:
@@ -121,15 +136,17 @@ def create_document(
                         filename, stored_filename, file_type, file_size,
                         file_hash, upload_date, status, extracted_text,
                         quality, blur_score, brightness, quality_issues,
-                        person_name, document_type, verification_status
+                        person_name, document_type, verification_status,
+                        qr_code_data, qr_verification_status
                     )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     filename, stored_filename, file_type, file_size,
                     file_hash, upload_date, status, extracted_text,
                     quality, blur_score, brightness, quality_issues,
-                    person_name, document_type, verification_status
+                    person_name, document_type, verification_status,
+                    qr_code_data, qr_verification_status
                 ),
             )
 
@@ -139,10 +156,10 @@ def list_documents() -> List[Dict[str, object]]:
     with closing(get_connection()) as connection:
         rows = connection.execute(
             """
-            SELECT id, filename, file_type, file_size, upload_date,
+            SELECT id, filename, stored_filename, file_type, file_size, upload_date,
                    status, extracted_text, quality, blur_score,
                    brightness, quality_issues, person_name, document_type,
-                   verification_status, manual_review_status
+                   verification_status, manual_review_status,qr_code_data, qr_verification_status
             FROM documents
             ORDER BY id DESC
             """
@@ -155,10 +172,10 @@ def get_document(document_id: int) -> Optional[Dict[str, object]]:
     with closing(get_connection()) as connection:
         row = connection.execute(
             """
-            SELECT id, filename, file_type, file_size, upload_date,
+            SELECT id, filename, stored_filename, file_type, file_size, upload_date,
                    status, extracted_text, quality, blur_score,
                    brightness, quality_issues, person_name, document_type,
-                   verification_status, manual_review_status
+                   verification_status, manual_review_status,qr_code_data, qr_verification_status
             FROM documents
             WHERE id = ?
             """,

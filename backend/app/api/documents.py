@@ -1,5 +1,12 @@
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from app.services.auth import register_user, login_user, get_current_user
+from fastapi import Depends
+from pathlib import Path
+from app.services.auth import require_admin
 
+from app.config import UPLOAD_DIR
 from app.db.documents import list_documents, update_manual_review
 from app.services.documents import (
     DocumentNotFoundError,
@@ -29,7 +36,46 @@ async def upload_document(file: UploadFile = File(...)):
 def get_documents():
     return list_documents()
 
+@router.get("/{document_id}/preview")
+def preview_document(document_id: int):
+    try:
+        document = get_document_service(document_id)
+    except DocumentNotFoundError:
+        raise HTTPException(status_code=404, detail="Document not found")
 
+    stored_filename = document.get("stored_filename")
+
+    if not stored_filename:
+        raise HTTPException(status_code=404, detail="Document file not found")
+
+    file_path = (UPLOAD_DIR / stored_filename).resolve()
+    try:
+        file_path.relative_to(UPLOAD_DIR.resolve())
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Document file not found")
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Document file not found")
+
+    extension = Path(stored_filename).suffix.lower()
+
+    media_types = {
+        ".pdf": "application/pdf",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+    }
+
+    media_type = media_types.get(extension)
+
+    if not media_type:
+        raise HTTPException(status_code=415, detail="Unsupported document type")
+
+    return FileResponse(
+        path=file_path,
+        media_type=media_type,
+        content_disposition_type="inline",
+        filename=Path(document.get("filename") or stored_filename).name
+    )
 @router.get("/{document_id}")
 def get_document(document_id: int):
     try:
@@ -48,7 +94,7 @@ def delete_document(document_id: int):
 
 
 @router.patch("/{document_id}/review")
-def review_document(document_id: int, decision: str):
+def review_document(document_id: int, decision: str, user=Depends(require_admin)):
     try:
         updated = update_manual_review(document_id, decision)
     except ValueError as error:
@@ -61,4 +107,30 @@ def review_document(document_id: int, decision: str):
         "message": f"Document {decision.lower()} successfully",
         "manual_review_status": decision
     }
+auth_router = APIRouter(prefix="/auth", tags=["authentication"])
 
+
+class RegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=50)
+    email: str
+    password: str = Field(min_length=8)
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+@auth_router.post("/register")
+def register(data: RegisterRequest):
+    return register_user(data.username, data.email, data.password)
+
+
+@auth_router.post("/login")
+def login(data: LoginRequest):
+    return login_user(data.username, data.password)
+
+
+@auth_router.get("/me")
+def current_user(user=Depends(get_current_user)):
+    return user

@@ -2,7 +2,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.documents import router as documents_router
+from app.api.documents import router as documents_router, auth_router
 from app.db.documents import initialize_database
 
 app = FastAPI(title="Document Verification System")
@@ -16,6 +16,7 @@ app.add_middleware(
 
 initialize_database()
 app.include_router(documents_router)
+app.include_router(auth_router)
 
 
 @app.get("/")
