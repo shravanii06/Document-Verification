@@ -43,6 +43,9 @@ function App() {
   const [extractedText, setExtractedText] = useState("");
   const [textDocumentName, setTextDocumentName] = useState("");
   const [verificationSummary, setVerificationSummary] = useState(null);
+  const [visualAnalysis, setVisualAnalysis] = useState(null);
+  const [textComparison, setTextComparison] = useState(null);
+  const [importantFieldAnalysis, setImportantFieldAnalysis] = useState(null);
   const [qualityAnalysis, setQualityAnalysis] = useState(null);
   const [expiryAnalysis, setExpiryAnalysis] = useState(null);
   const [qrAnalysis, setQrAnalysis] = useState(null);
@@ -53,23 +56,92 @@ function App() {
   const [activeRole, setActiveRole] = useState(null);
   const [accessToken, setAccessToken] = useState(localStorage.getItem("verity_token") || "");
   const [loginData, setLoginData] = useState({ email: "", password: "" });
+  const [authMode, setAuthMode] = useState("login");
+  const [previewDocument, setPreviewDocument] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState(1);
+  const [tamperAnalysis, setTamperAnalysis] = useState(null);
+  const [mutationAnalysis, setMutationAnalysis] = useState(null);
+  const [ocrConfidence, setOcrConfidence] = useState(null);
+  const [registerData, setRegisterData] = useState({
+    username: "",
+    email: "",
+    password: "",
+  });
 
   const loadDocuments = useCallback(async () => {
-    setError("");
+  if (!accessToken) {
+    setDocuments([]);
+    setLoading(false);
+    return;
+  }
 
-    try {
-      const response = await fetch("/documents");
-      setDocuments(await readResponse(response));
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setLoading(false);
+  setError("");
+
+  try {
+    const response = await fetch("/documents", {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    setDocuments(await readResponse(response));
+  } catch (requestError) {
+    setError(requestError.message);
+  } finally {
+    setLoading(false);
+  }
+}, [accessToken]);
+
+ useEffect(() => {
+  loadDocuments();
+}, [loadDocuments]);
+useEffect(() => {
+  return () => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
     }
-  }, []);
+  };
+}, [previewUrl]);
+useEffect(() => {
+  if (!accessToken) {
+    setActiveRole(null);
+    return;
+  }
 
-  useEffect(() => {
-    loadDocuments();
-  }, [loadDocuments]);
+  let cancelled = false;
+
+  async function verifySession() {
+    try {
+      const response = await fetch("/auth/me", {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      const user = await readResponse(response);
+
+      if (!cancelled) {
+        setActiveRole(user.role);
+      }
+    } catch (error) {
+      if (!cancelled) {
+        localStorage.removeItem("verity_token");
+        setAccessToken("");
+        setActiveRole(null);
+        setDocuments([]);
+        setError("Session expired. Please sign in again.");
+      }
+    }
+  }
+
+  verifySession();
+
+  return () => {
+    cancelled = true;
+  };
+}, [accessToken]);
 
   const totalDocuments = documents.length;
 
@@ -78,11 +150,12 @@ function App() {
       (doc.verification_status || "").toLowerCase() === "verified"
   ).length;
 
-  const reviewDocuments = documents.filter((doc) =>
+  const reviewQueueDocuments = documents.filter((doc) =>
     ["needs review", "verification pending"].includes(
       (doc.verification_status || "").toLowerCase()
     )
-  ).length;
+  );
+  const reviewDocuments = reviewQueueDocuments.length;
 
   const analyzedDocuments = documents.filter(
     (doc) =>
@@ -155,6 +228,12 @@ function App() {
     setDocumentType(null);
     setVerificationSummary(null);
     setQrAnalysis(null);
+    setVisualAnalysis(null);
+    setTextComparison(null);
+    setOcrConfidence(null);
+    setImportantFieldAnalysis(null);
+    setTamperAnalysis(null);
+    setMutationAnalysis(null);
 
     try {
       const formData = new FormData();
@@ -162,8 +241,11 @@ function App() {
 
       const response = await fetch("/documents/upload", {
         method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
         body: formData,
-      });
+});
 
       const result = await readResponse(response);
 
@@ -176,8 +258,16 @@ function App() {
       setPersonName(result.person_name);
       setDocumentType(result.document_type);
       setVerificationSummary(result.verification_summary);
+      setVisualAnalysis(result.visual_analysis);
+      setTextComparison(result.text_comparison || null);
+      setOcrConfidence(result.ocr_confidence || null);
+      setImportantFieldAnalysis(
+        result.important_field_analysis || null
+      );
       setNameMatchAnalysis(result.name_match_analysis);
       setTextDocumentName(selectedFile.name);
+      setTamperAnalysis(result.tamper_analysis || null);
+      setMutationAnalysis(result.mutation_analysis || null);
       setExtractedText(
         result.extracted_text || "No text could be extracted."
       );
@@ -193,20 +283,42 @@ function App() {
     }
   }
 
-
-  
 async function handleViewText(documentId, filename) {
   setError("");
   setExtractedText("");
   setTextDocumentName(filename);
   setQrAnalysis(null);
+  setTamperAnalysis(null);
+  setMutationAnalysis(null);
+  setVerificationSummary(null);
+  setVisualAnalysis(null);
+  setTextComparison(null);
+  setImportantFieldAnalysis(null);
+  setRiskAnalysis(null);
+  setOcrConfidence(null);
+  setQualityAnalysis(null);
+  setExpiryAnalysis(null);
+  setNameMatchAnalysis(null);
+  setPersonName(null);
+  setDocumentType(null);
 
   try {
-    const response = await fetch(`/documents/${documentId}`);
+    const response = await fetch(`/documents/${documentId}`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
     const result = await readResponse(response);
 
     setExtractedText(
       result.extracted_text || "No text could be extracted."
+    );
+    setTamperAnalysis(
+      result.tamper_analysis
+        ? (typeof result.tamper_analysis === "string"
+            ? JSON.parse(result.tamper_analysis)
+            : result.tamper_analysis)
+        : null
     );
 
     const qrCodes = result.qr_code_data
@@ -224,12 +336,75 @@ async function handleViewText(documentId, filename) {
     setError(requestError.message);
   }
 }
+  async function handlePreview(doc) {
+  setError("");
+  setPreviewLoading(true);
+
+  try {
+    const response = await fetch(
+      `/documents/${doc.id}/preview`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      }
+    );
+
+    if (!response.ok) {
+      let message = `Preview failed (${response.status})`;
+
+      try {
+        const body = await response.json();
+        message = body.detail || message;
+      } catch {
+        // Keep the default error message.
+      }
+
+      throw new Error(message);
+    }
+
+    const blob = await response.blob();
+    const fileType = (
+      response.headers.get("content-type") ||
+      ""
+    ).split(";")[0].toLowerCase();
+
+    if (
+      !["application/pdf", "image/jpeg", "image/png"].includes(fileType)
+    ) {
+      throw new Error("This document format cannot be previewed.");
+    }
+
+    const objectUrl = URL.createObjectURL(blob);
+
+    setPreviewUrl(objectUrl);
+    setPreviewDocument({
+      name: doc.filename,
+      type: fileType,
+    });
+    setPreviewZoom(1);
+  } catch (requestError) {
+    setError(requestError.message);
+  } finally {
+    setPreviewLoading(false);
+  }
+}
+
+function closePreview() {
+  setPreviewDocument(null);
+  setPreviewUrl("");
+  setPreviewZoom(1);
+}
 
   async function handleViewQuality(documentId) {
     setError("");
 
     try {
-      const response = await fetch(`/documents/${documentId}`);
+      const response = await fetch(`/documents/${documentId}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
       const result = await readResponse(response);
 
       if (!result.quality) {
@@ -251,6 +426,30 @@ async function handleViewText(documentId, filename) {
     }
   }
 
+  async function handleReviewDecision(documentId, decision) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+
+    try {
+      const response = await fetch(`/documents/${documentId}/review`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ verification_status: decision }),
+      });
+      const result = await readResponse(response);
+      setNotice(result.message || "Review decision saved.");
+      await loadDocuments();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleDelete(documentId) {
     if (!window.confirm("Delete this document and its stored file?")) {
       return;
@@ -263,6 +462,9 @@ async function handleViewText(documentId, filename) {
     try {
       const response = await fetch(`/documents/${documentId}`, {
         method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
       });
 
       const result = await readResponse(response);
@@ -276,29 +478,32 @@ async function handleViewText(documentId, filename) {
     }
   }
 
-async function handleManualReview(documentId, decision) {
+async function handleRegister(event) {
+  event.preventDefault();
   setError("");
-  setNotice("");
-  setBusy(true);
+
+  if (registerData.password.length < 8) {
+    setError("Password must be at least 8 characters.");
+    return;
+  }
 
   try {
-    const response = await fetch(
-      `/documents/${documentId}/review?decision=${decision}`,
-      {
-        method: "PATCH",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      }
-    );
+    const response = await fetch("/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(registerData),
+    });
 
-    const result = await readResponse(response);
-    setNotice(result.message || "Review decision saved.");
-    await loadDocuments();
-  } catch (requestError) {
-    setError(requestError.message);
-  } finally {
-    setBusy(false);
+    await readResponse(response);
+    setLoginData({
+      email: registerData.email,
+      password: "",
+    });
+    setRegisterData({ username: "", email: "", password: "" });
+    setAuthMode("login");
+    setNotice("Account created successfully. Please sign in.");
+  } catch (err) {
+    setError(err.message);
   }
 }
 async function handleLogin(event) {
@@ -320,6 +525,7 @@ async function handleLogin(event) {
     setError(err.message);
   }
 }
+
 
 if (!accessToken) {
   return (
@@ -359,40 +565,111 @@ if (!accessToken) {
 
         <div className="login-right">
           <div className="login-topline">
-            <span>WELCOME BACK</span>
+            <span>{authMode === "login" ? "WELCOME BACK" : "JOIN VERITY"}</span>
             <span className="secure-label">● SECURE ACCESS</span>
           </div>
 
           <div className="login-form-wrap">
             <div className="login-symbol">✦</div>
-            <h2>Sign in to VERITY</h2>
+
+            <h2>
+              {authMode === "login" ? "Sign in to VERITY" : "Create your account"}
+            </h2>
+
             <p className="login-description">
-              Access your document verification workspace.
+              {authMode === "login"
+                ? "Access your document verification workspace."
+                : "Register to create your personal verification workspace."}
             </p>
 
-            <form onSubmit={handleLogin}>
-              <label>Email</label>
-              <input
-              type="email"
-              placeholder="Enter your email"
-              value={loginData.email}
-              onChange={(e) => setLoginData({ ...loginData, email: e.target.value })}
-              required
-              />
+            {authMode === "login" ? (
+              <form onSubmit={handleLogin}>
+                <label>Email</label>
+                <input
+                  type="email"
+                  placeholder="Enter your email"
+                  value={loginData.email}
+                  onChange={(e) => setLoginData({ ...loginData, email: e.target.value })}
+                  autoComplete="email"
+                  required
+                />
 
-              <label>Password</label>
-              <input
-                type="password"
-                placeholder="Enter your password"
-                value={loginData.password}
-                onChange={(e) => setLoginData({...loginData, password: e.target.value})}
-                required
-              />
+                <label>Password</label>
+                <input
+                  type="password"
+                  placeholder="Enter your password"
+                  value={loginData.password}
+                  onChange={(e) => setLoginData({ ...loginData, password: e.target.value })}
+                  autoComplete="current-password"
+                  required
+                />
 
-              {error && <p className="login-error">{error}</p>}
+                {error && <p className="login-error">{error}</p>}
+                {notice && <p className="success-message">{notice}</p>}
 
-              <button type="submit">Sign in to workspace <span>→</span></button>
-            </form>
+                <button type="submit">Sign in to workspace <span>→</span></button>
+
+                <p className="auth-switch">
+                  New to VERITY?{" "}
+                  <button type="button" onClick={() => {
+                    setAuthMode("register");
+                    setError("");
+                    setNotice("");
+                  }}>
+                    Create an account
+                  </button>
+                </p>
+              </form>
+            ) : (
+              <form onSubmit={handleRegister}>
+                <label>Username</label>
+                <input
+                  type="text"
+                  placeholder="Choose a username"
+                  value={registerData.username}
+                  onChange={(e) => setRegisterData({ ...registerData, username: e.target.value })}
+                  minLength={3}
+                  autoComplete="username"
+                  required
+                />
+
+                <label>Email</label>
+                <input
+                  type="email"
+                  placeholder="Enter your email"
+                  value={registerData.email}
+                  onChange={(e) => setRegisterData({ ...registerData, email: e.target.value })}
+                  autoComplete="email"
+                  required
+                />
+
+                <label>Password</label>
+                <input
+                  type="password"
+                  placeholder="Create a password (minimum 8 characters)"
+                  value={registerData.password}
+                  onChange={(e) => setRegisterData({ ...registerData, password: e.target.value })}
+                  minLength={8}
+                  autoComplete="new-password"
+                  required
+                />
+
+                {error && <p className="login-error">{error}</p>}
+
+                <button type="submit">Create Account <span>→</span></button>
+
+                <p className="auth-switch">
+                  Already registered?{" "}
+                  <button type="button" onClick={() => {
+                    setAuthMode("login");
+                    setError("");
+                    setNotice("");
+                  }}>
+                    Sign in
+                  </button>
+                </p>
+              </form>
+            )}
 
             <div className="login-security">
               <span>▣</span>
@@ -446,17 +723,17 @@ return (
         </button>
 
         <button
-          className={activePage === "review" ? "nav-item active" : "nav-item"}
-          onClick={() => setActivePage("review")}
-        >
-          Review Queue
-        </button>
-
-        <button
           className={activePage === "analytics" ? "nav-item active" : "nav-item"}
           onClick={() => setActivePage("analytics")}
         >
           Analytics
+        </button>
+
+        <button
+          className={activePage === "review" ? "nav-item active" : "nav-item"}
+          onClick={() => setActivePage("review")}
+        >
+          Review Queue
         </button>
       </nav>
 
@@ -513,15 +790,6 @@ return (
               <span className="stat-label">Verified Documents</span>
               <strong>{verifiedDocuments}</strong>
               <span className="stat-caption">Successfully verified</span>
-            </button>
-
-            <button
-              className="stat-card"
-              onClick={() => setActivePage("review")}
-            >
-              <span className="stat-label">Pending Reviews</span>
-              <strong>{reviewDocuments}</strong>
-              <span className="stat-caption">Require attention</span>
             </button>
 
             <button
@@ -672,6 +940,39 @@ return (
           </div>
         </section>
       )}
+        {ocrConfidence && (
+        <section className="panel documents-panel">
+          <div className="section-heading">
+            <div>
+              <h2>OCR Confidence Analysis</h2>
+              <p>Estimated quality of text recognition</p>
+            </div>
+
+            <span className="status-badge">
+              {ocrConfidence.status}
+            </span>
+          </div>
+
+          <div className="quality-details">
+            <p>
+              <strong>Average Confidence:</strong>{" "}
+              {ocrConfidence.average_confidence}%
+            </p>
+
+            <p>
+              <strong>Total Words:</strong>{" "}
+              {ocrConfidence.total_words}
+            </p>
+
+            <p>
+              <strong>Low Confidence Words:</strong>{" "}
+              {ocrConfidence.low_confidence_words}
+            </p>
+
+            <small>{ocrConfidence.message}</small>
+          </div>
+        </section>
+      )}
 
       {expiryAnalysis && (
         <section className="panel documents-panel">
@@ -697,7 +998,7 @@ return (
             </p>
 
             {expiryAnalysis.status === "Expiry Date Not Found" && (
-              <p>Manual verification is recommended.</p>
+              <p>The system could not confidently identify an expiry date, so document validity remains undetermined.</p>
             )}
           </div>
         </section>
@@ -776,28 +1077,96 @@ return (
         {nameMatchAnalysis.status}
       </span>
     </div>
+    
+<div className="quality-details">
+  {nameMatchAnalysis.matches.length > 0 && (
+    <>
+      <strong>Matching Names:</strong>
+      <ul>
+        {nameMatchAnalysis.matches.map((match, index) => (
+          <li key={index}>
+            <strong>{match.person_name || "Name unavailable"}</strong>
+            {" — "}
+            {match.filename || "Unknown document"}
+            {" (Document ID: "}
+            {match.document_id}
+            {")"}
+          </li>
+        ))}
+      </ul>
+    </>
+  )}
+
+  {nameMatchAnalysis.mismatches.length > 0 && (
+    <>
+      <strong>Mismatching Names:</strong>
+      <ul>
+        {nameMatchAnalysis.mismatches.map((match, index) => (
+          <li key={index}>
+            <strong>{match.person_name || "Name unavailable"}</strong>
+            {" — "}
+            {match.filename || "Unknown document"}
+            {" (Document ID: "}
+            {match.document_id}
+            {")"}
+          </li>
+        ))}
+      </ul>
+    </>
+  )}
+</div>
+</section>
+)}
+
+      {tamperAnalysis && (
+  <section className="panel documents-panel">
+    <div className="section-heading">
+      <div>
+        <h2>Document Tampering Screening</h2>
+        <p>PDF structural screening and JPEG Error Level Analysis (ELA)</p>
+      </div>
+
+      <span className="status-badge">
+        {tamperAnalysis.status}
+      </span>
+    </div>
 
     <div className="quality-details">
-      {nameMatchAnalysis.matches.length > 0 && (
-        <>
-          <strong>Matching Names:</strong>
-          <ul>
-            {nameMatchAnalysis.matches.map((name, index) => (
-              <li key={index}>{name}</li>
-            ))}
-          </ul>
-        </>
+      <p>
+        <strong>Analysis Method:</strong>{" "}
+        {tamperAnalysis.method}
+      </p>
+
+      {tamperAnalysis.mean_difference !== undefined && (
+        <p>
+          <strong>Mean Difference:</strong>{" "}
+          {tamperAnalysis.mean_difference}
+        </p>
       )}
 
-      {nameMatchAnalysis.mismatches.length > 0 && (
-        <>
-          <strong>Mismatching Names:</strong>
+      {tamperAnalysis.max_difference !== undefined && (
+        <p>
+          <strong>Maximum Difference:</strong>{" "}
+          {tamperAnalysis.max_difference}
+        </p>
+      )}
+
+      {tamperAnalysis.findings?.length > 0 && (
+        <div>
+          <strong>Findings:</strong>
           <ul>
-            {nameMatchAnalysis.mismatches.map((name, index) => (
-              <li key={index}>{name}</li>
+            {tamperAnalysis.findings.map((finding, index) => (
+              <li key={index}>{finding}</li>
             ))}
           </ul>
-        </>
+        </div>
+      )}
+
+      {tamperAnalysis.limitations && (
+        <div>
+           <strong>Limitations:</strong>
+           <p>{tamperAnalysis.limitations}</p>
+        </div>
       )}
     </div>
   </section>
@@ -838,16 +1207,26 @@ return (
                 <p>No risk factors detected.</p>
               )}
             </div>
-          </div>
-        </section>
-      )}
-      {verificationSummary && (
-  <section className="panel documents-panel">
-    <div className="section-heading">
-      <div>
-        <h2>Final Verification Summary</h2>
-        <p>Overall document verification result</p>
-      </div>
+            {riskAnalysis.review_reasons?.length > 0 && (
+              <div>
+                <strong>Additional Review Notes:</strong>
+                <ul>
+                  {riskAnalysis.review_reasons.map((reason, index) => (
+                    <li key={index}>{reason}</li>
+                    ))}
+                    </ul>
+                    </div>
+                  )}
+                  </div>
+                </section>
+              )}
+              {verificationSummary && (
+                <section className="panel documents-panel">
+                  <div className="section-heading">
+                    <div>
+                      <h2>Final Verification Summary</h2>
+                      <p>Overall document verification result</p>
+                    </div>
 
       <span className="status-badge">
         {verificationSummary.verification_status}
@@ -864,11 +1243,211 @@ return (
           ))}
         </ul>
       ) : (
-        <p>No major issues detected. Manual verification is still recommended.</p>
+        <p>No major issues were detected by the available automated checks. This does not guarantee issuer authenticity.</p>
+      )}
+      {verificationSummary.additional_information?.length > 0 && (
+        <div>
+          <strong>Additional Verification Information:</strong>
+          <ul>
+            {verificationSummary.additional_information.map((item, index) => (
+              <li key={index}>{item}</li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
+    
+  {(visualAnalysis || textComparison || importantFieldAnalysis) && (
+  <div className="quality-details">
+    <strong>Document Comparison Analysis:</strong>
+
+    {visualAnalysis && (
+      <>
+        <h4>Visual Duplicate Analysis</h4>
+
+        {visualAnalysis.matches?.length > 0 ? (
+          <ul>
+            {visualAnalysis.matches.map((match, index) => (
+              <li key={index}>
+                <strong>{match.match_type || "Similar Document"}</strong>
+                {" — "}
+                {match.similarity}% similarity
+                {" | "}
+                {match.matched_pages} matched pages
+                {" | "}
+                Previous Document ID: {match.document_id}
+
+                {match.explanation && <p>{match.explanation}</p>}
+
+                {match.page_comparisons?.length > 0 && (
+                  <ul>
+                    {match.page_comparisons.map((page, pageIndex) => (
+                      <li key={pageIndex}>
+                        Current Page {page.current_page}
+                        {" ↔ "}
+                        Previous Page {page.previous_page}
+                        {" — "}
+                        {page.similarity}% similarity
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>No visually similar documents found.</p>
+        )}
+
+        <p>{visualAnalysis.limitations}</p>
+      </>
+    )}
+
+    {textComparison && (
+      <>
+        <h4>OCR Text Difference Analysis</h4>
+
+        {textComparison.matches?.length > 0 ? (
+          textComparison.matches.map((match, index) => (
+            <div key={index}>
+              <p>
+                <strong>Previous Document:</strong> {match.filename}
+              </p>
+              <p>
+                <strong>Text Similarity:</strong> {match.text_similarity}%
+              </p>
+              <p>
+                <strong>Detected Differences:</strong> {match.differences_count}
+              </p>
+
+              {match.differences?.length > 0 && (
+                <div className="comparison-differences">
+                  {match.differences.map((difference, diffIndex) => (
+                    <div key={diffIndex}>
+                      <strong>
+                        {difference.change_type === "insert"
+                          ? "Added Text"
+                          : difference.change_type === "delete"
+                          ? "Removed Text"
+                          : "Modified Text"}
+                      </strong>
+
+                      {difference.previous_text && (
+                        <p>
+                          <strong>Previous:</strong>
+                          {" "}
+                          {difference.previous_text}
+                        </p>
+                      )}
+
+                      {difference.current_text && (
+                        <p>
+                          <strong>Current:</strong>
+                          {" "}
+                          {difference.current_text}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))
+        ) : (
+          <p>No sufficiently similar OCR text was found for comparison.</p>
+        )}
+
+        <p>{textComparison.message}</p>
+      </>
+    )}
+
+{importantFieldAnalysis && (
+  <>
+    <h4>Important Field Change Detection</h4>
+
+    <p>
+      <strong>Status:</strong>{" "}
+      {importantFieldAnalysis.status}
+    </p>
+
+    {Object.entries(
+      importantFieldAnalysis.current_fields || {}
+    ).map(([field, value]) => (
+      <p key={field}>
+        <strong>{field}:</strong> {value}
+      </p>
+    ))}
+
+    {importantFieldAnalysis.matches?.length > 0 ? (
+      importantFieldAnalysis.matches.map((match, index) => (
+        <div key={index}>
+          <p>
+            <strong>Previous Document:</strong>{" "}
+            {match.filename}
+          </p>
+
+          <p>
+            <strong>Text Similarity:</strong>{" "}
+            {match.text_similarity}%
+          </p>
+
+          <strong>Important Changes:</strong>
+
+          <ul>
+            {match.changes.map((change, changeIndex) => (
+              <li key={changeIndex}>
+                <strong>{change.field}</strong>
+                <p>
+                  Previous: {change.previous_value}
+                </p>
+                <p>
+                  Current: {change.current_value}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))
+    ) : (
+      <p>No important field changes detected in comparable documents.</p>
+    )}
+
+    <p>{importantFieldAnalysis.message}</p>
+  </>
+)}
+    <p>
+      These comparisons identify similarities and text changes.
+      They do not independently prove document tampering or fraud.
+    </p>
+  </div>
+)}
+
+{mutationAnalysis && (
+  <div className="quality-details mutation-summary">
+    <h4>Correlated Mutation Analysis</h4>
+    <p>{mutationAnalysis.explanation}</p>
+    {mutationAnalysis.matches?.length ? (
+      <ul>
+        {mutationAnalysis.matches.map((match) => (
+          <li key={match.document_id}>
+            <strong>{match.filename}</strong> — {match.assessment}
+            <ul>
+              <li>Visual similarity: {match.visual_similarity ?? "Not available"}{match.visual_similarity != null ? "%" : ""}</li>
+              <li>OCR text similarity: {match.text_similarity ?? "Not available"}{match.text_similarity != null ? "%" : ""}</li>
+              <li>Identity-linked important changes: {match.important_changes_found ? "Found" : "Not found"}</li>
+            </ul>
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <p>No correlated matches requiring review were found.</p>
+    )}
+  </div>
+)}
+
   </section>
 )}
+    
       {extractedText && (
         <section className="panel documents-panel">
           <div className="section-heading">
@@ -958,7 +1537,16 @@ return (
             </span>
           </div>
 
-          <h3 title={doc.filename}>{doc.filename}</h3>
+          <h3 title={doc.filename}>
+            <button
+            type="button"
+            className="preview-filename-button"
+            onClick={() => handlePreview(doc)}
+            disabled={previewLoading}
+            >
+              {doc.filename}
+            </button>
+          </h3>
 
           <div className="vault-meta">
             <span>{(doc.file_type || "").replace(".", "").toUpperCase()}</span>
@@ -970,6 +1558,14 @@ return (
           </p>
 
           <div className="vault-actions">
+            <button
+            type="button"
+            className="secondary-action"
+            disabled={previewLoading}
+            onClick={() => handlePreview(doc)}
+            >
+              Preview Original
+            </button>
             <button
               type="button"
               disabled={busy}
@@ -1028,10 +1624,11 @@ return (
             </div>
 
             <div className="stat-card">
-              <span className="stat-label">Needs Review</span>
+              <span className="stat-label">Flagged Documents</span>
               <strong>{reviewDocuments}</strong>
-              <span className="stat-caption">Require manual attention</span>
+              <span className="stat-caption">Potential issues detected</span>
             </div>
+
 
             <div className="stat-card">
               <span className="stat-label">Analyzed</span>
@@ -1062,7 +1659,6 @@ return (
                       <th>File Type</th>
                       <th>Upload Date</th>
                       <th>Verification Status</th>
-                      <th>Manual Review</th>
                       <th>Action</th>
                     </tr>
                   </thead>
@@ -1070,17 +1666,21 @@ return (
                   <tbody>
                     {documents.map((doc) => (
                       <tr key={doc.id}>
-                        <td className="filename">{doc.filename}</td>
+                        <td className="filename">
+                          <button
+                          type="button"
+                          className="preview-filename-button"
+                          disabled={previewLoading}
+                          onClick={() => handlePreview(doc)}
+                          >
+                            {doc.filename}
+                          </button>
+                        </td>
                         <td>{doc.file_type.replace(".", "").toUpperCase()}</td>
                         <td>{doc.upload_date}</td>
                         <td>
                           <span className="status-badge">
                             {doc.verification_status || "Not analyzed"}
-                          </span>
-                        </td>
-                        <td>
-                          <span className="status-badge">
-                            {doc.manual_review_status || "Pending"}
                           </span>
                         </td>
                         <td>
@@ -1115,145 +1715,163 @@ return (
           )}
         </section>
       )}
-      
-
       {activePage === "review" && (
-        <section className="verification-page">
+        <section className="review-queue-page">
           <div className="dashboard-welcome">
             <div>
-              <p className="eyebrow">ACTION REQUIRED</p>
+              <p className="eyebrow">MANUAL REVIEW WORKSPACE</p>
               <h2>Review Queue</h2>
-              <p>
-                Documents that need manual verification and attention.
-              </p>
+              <p>Documents whose automated checks indicate that a human review may be useful.</p>
             </div>
+            <span className="document-count">{reviewQueueDocuments.length} Pending</span>
           </div>
-
-          <div className="dashboard-grid">
-            <div className="stat-card">
-              <span className="stat-label">Pending Reviews</span>
-              <strong>{reviewDocuments}</strong>
-              <span className="stat-caption">Awaiting attention</span>
+          {reviewQueueDocuments.length === 0 ? (
+            <section className="panel"><p className="empty-state">No documents are currently waiting for review.</p></section>
+          ) : (
+            <div className="review-queue-list">
+              {reviewQueueDocuments.map((doc) => (
+                <article className="panel review-queue-card" key={doc.id}>
+                  <div>
+                    <h3>{doc.filename}</h3>
+                    <p>{(doc.file_type || "").replace(".", "").toUpperCase()} · Uploaded {doc.upload_date}</p>
+                    <span className="status-badge">{doc.verification_status || "Verification Pending"}</span>
+                  </div>
+                  <div className="review-actions">
+                    <button type="button" disabled={busy} onClick={() => { setActivePage("documents"); handleViewText(doc.id, doc.filename); }}>View Analysis</button>
+                    <button type="button" disabled={previewLoading} onClick={() => handlePreview(doc)}>Preview Original</button>
+                    {activeRole === "Admin" && (
+                      <>
+                        <button type="button" disabled={busy} onClick={() => handleReviewDecision(doc.id, "Verified")}>Mark Reviewed</button>
+                        <button type="button" disabled={busy} onClick={() => handleReviewDecision(doc.id, "Needs Review")}>Keep in Review</button>
+                      </>
+                    )}
+                  </div>
+                </article>
+              ))}
             </div>
-
-            <div className="stat-card">
-              <span className="stat-label">Total Documents</span>
-              <strong>{totalDocuments}</strong>
-              <span className="stat-caption">Uploaded records</span>
-            </div>
-          </div>
-
-          <section className="panel">
-            <div className="section-heading">
-              <div>
-                <h2>Documents Awaiting Review</h2>
-                <p>Review documents individually before making a decision.</p>
-              </div>
-              <span className="document-count">{reviewDocuments}</span>
-            </div>
-
-            {documents.filter((doc) =>
-              ["needs review", "verification pending"].includes(
-                (doc.verification_status || "").toLowerCase()
-              ) &&
-              (doc.manual_review_status || "Pending").toLowerCase() === "pending"
-              )
-              .length === 0 ? (
-              <p className="empty-state">
-                No documents are waiting for review.
-              </p>
-            ) : (
-              <div className="table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Document</th>
-                      <th>Upload Date</th>
-                      <th>Verification</th>
-                      <th>Review Status</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-
-                  <tbody>
-                    {documents
-                      .filter((doc) =>
-                        ["needs review", "verification pending"].includes(
-                          (doc.verification_status || "").toLowerCase()
-                        ) &&
-                        (doc.manual_review_status || "Pending").toLowerCase() === "pending"
-                        )
-                    
-                      .map((doc) => (
-                        <tr key={doc.id}>
-                          <td className="filename">{doc.filename}</td>
-                          <td>{doc.upload_date}</td>
-                          <td>
-                            <span className="status-badge">
-                              {doc.verification_status}
-                            </span>
-                          </td>
-
-                           <td>
-                              <span className="status-badge">
-                                {doc.manual_review_status || "Pending"}
-                              </span>
-                           </td>
-
-                          <td>
-                            <div className="review-actions">
-                              <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleViewText(doc.id, doc.filename)}
-                              >
-                            View Details
-                              </button>
-
-                              <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleManualReview(doc.id, "Approved")}
-                              >
-                              Approve
-                              </button>
-
-                              <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleManualReview(doc.id, "Rejected")}
-                              >
-                              Reject
-                              </button>
-                            </div>
-                         </td>
-
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          {extractedText && (
-            <section className="panel">
-              <div className="section-heading">
-                <div>
-                  <h2>Document Details</h2>
-                  <p>{textDocumentName}</p>
-                </div>
-              </div>
-
-              <div className="extracted-text">
-                <pre>{extractedText}</pre>
-              </div>
-            </section>
           )}
+          <p className="review-disclaimer">Queue membership is a review indicator, not a finding of fraud or inauthenticity.</p>
         </section>
       )}
 
+      {activePage === "analytics" && (
+        <section className="analytics-page">
+          <div className="dashboard-welcome">
+            <div>
+              <p className="eyebrow">WORKSPACE INSIGHTS</p>
+              <h2>Document Analytics</h2>
+              <p>Overview of uploaded files and their current verification workflow status.</p>
+            </div>
+          </div>
+          <div className="dashboard-grid">
+            <div className="stat-card"><span className="stat-label">Total Documents</span><strong>{totalDocuments}</strong><span className="stat-caption">All uploaded records</span></div>
+            <div className="stat-card"><span className="stat-label">Verified</span><strong>{verifiedDocuments}</strong><span className="stat-caption">Marked verified</span></div>
+            <div className="stat-card"><span className="stat-label">Needs Review</span><strong>{reviewDocuments}</strong><span className="stat-caption">Awaiting human attention</span></div>
+            <div className="stat-card"><span className="stat-label">Analyzed</span><strong>{analyzedDocuments}</strong><span className="stat-caption">Have a verification status</span></div>
+          </div>
+          <div className="analytics-columns">
+            <section className="panel">
+              <div className="section-heading"><div><h2>File Format Distribution</h2><p>Uploaded documents grouped by file type</p></div></div>
+              {Object.keys(documentTypes).length ? Object.entries(documentTypes).map(([type, count]) => (
+                <div className="analytics-row" key={type}><span>{type}</span><strong>{count}</strong><div className="analytics-track"><span style={{ width: `${totalDocuments ? (count / totalDocuments) * 100 : 0}%` }} /></div></div>
+              )) : <p className="empty-state">No upload data available.</p>}
+            </section>
+            <section className="panel">
+              <div className="section-heading"><div><h2>Verification Breakdown</h2><p>Current workflow distribution</p></div></div>
+              <div className="analytics-row"><span>Verified</span><strong>{verifiedDocuments}</strong></div>
+              <div className="analytics-row"><span>Needs review / pending review</span><strong>{reviewDocuments}</strong></div>
+              <div className="analytics-row"><span>Other / not analyzed</span><strong>{Math.max(totalDocuments - verifiedDocuments - reviewDocuments, 0)}</strong></div>
+            </section>
+          </div>
+          <p className="review-disclaimer">Analytics reflect records stored in this workspace; automated indicators do not independently establish authenticity.</p>
+        </section>
+      )}
 
+      {previewDocument && previewUrl && (
+        <div
+        className="document-preview-overlay"
+        onClick={closePreview}
+        >
+          <section
+          className="document-preview-modal"
+          onClick={(event) => event.stopPropagation()}
+          >
+            <div className="document-preview-header">
+            <div>
+                <h2>Original Document</h2>
+                <p>{previewDocument.name}</p>
+            </div>
+
+            <div className="document-preview-actions">
+                {previewDocument.type.startsWith("image/") && (
+                <>
+                <button
+                type="button"
+                onClick={() =>
+                  setPreviewZoom((zoom) => Math.min(zoom + 0.2, 3))
+                }
+              >
+                +
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setPreviewZoom((zoom) => Math.max(zoom - 0.2, 0.4))
+                }
+              >
+                −
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPreviewZoom(1)}
+              >
+                Reset
+              </button>
+            </>
+          )}
+
+          <a
+            href={previewUrl}
+            download={previewDocument.name}
+            className="preview-download"
+          >
+            Download
+          </a>
+
+          <button
+            type="button"
+            className="preview-close"
+            onClick={closePreview}
+          >
+            Close
+          </button>
+        </div>
+      </div>
+
+      <div className="document-preview-body">
+        {previewDocument.type === "application/pdf" ? (
+          <iframe
+            src={previewUrl}
+            title={`Preview of ${previewDocument.name}`}
+            className="pdf-preview-frame"
+          />
+        ) : (
+          <div className="image-preview-container">
+            <img
+              src={previewUrl}
+              alt={previewDocument.name}
+              style={{
+                transform: `scale(${previewZoom})`,
+              }}
+            />
+          </div>
+        )}
+      </div>
+    </section>
+  </div>
+)}
        </div>
     </main>
   );

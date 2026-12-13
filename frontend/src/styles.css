@@ -552,7 +552,6 @@ td {
   .file-picker { min-width: 100%; }
 }
 
-/* LOGIN SCREEN FIX */
 .page-shell:has(> .panel) {
   display: grid;
   grid-template-columns: 1fr;
@@ -604,7 +603,6 @@ td {
   font-size: 14px;
 }
 
-/* PREMIUM VERITY LOGIN */
 .login-shell {
   min-height: 100vh;
   padding: 25px;
@@ -911,8 +909,6 @@ td {
   .showcase-footer { font-size: 7px; }
 }
 
-/* VERITY — PREMIUM DASHBOARD POLISH */
-
 .main-content {
   max-width: 1700px;
   padding: 38px 48px 60px;
@@ -1120,3 +1116,156 @@ table td {
     padding: 18px;
   }
 }
+/* Original document preview */
+
+.preview-filename-button {
+  padding: 0;
+  min-height: auto;
+  border: none;
+  background: transparent;
+  color: #168f80;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.preview-filename-button:hover {
+  color: #087466;
+  text-decoration: underline;
+}
+
+.document-preview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(8, 20, 34, 0.78);
+}
+
+.document-preview-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(1200px, 96vw);
+  height: min(850px, 92vh);
+  overflow: hidden;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.3);
+}
+
+.document-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 17px 22px;
+  border-bottom: 1px solid #e7edf2;
+}
+
+.document-preview-header h2 {
+  margin: 0 0 5px;
+  font-size: 17px;
+}
+
+.document-preview-header p {
+  margin: 0;
+  color: #718096;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.document-preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.document-preview-actions button,
+.preview-download {
+  min-height: 35px;
+  padding: 8px 13px;
+  border: 1px solid #dce5eb;
+  border-radius: 7px;
+  background: #f6f9fb;
+  color: #24364b;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.document-preview-actions .preview-close {
+  background: #172f49;
+  color: white;
+}
+
+.document-preview-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #e9eef3;
+}
+
+.pdf-preview-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: white;
+}
+
+.image-preview-container {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 100%;
+  padding: 25px;
+  overflow: auto;
+}
+
+.image-preview-container img {
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  transform-origin: top center;
+  transition: transform 0.2s ease;
+}
+
+@media (max-width: 650px) {
+  .document-preview-overlay {
+    padding: 7px;
+  }
+
+  .document-preview-modal {
+    width: 100%;
+    height: 95vh;
+  }
+
+  .document-preview-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .document-preview-actions {
+    width: 100%;
+  }
+}
+.review-queue-list { display: grid; gap: 14px; }
+.review-queue-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 0; }
+.review-queue-card h3 { margin: 0 0 7px; color: #23364d; font-size: 14px; overflow-wrap: anywhere; }
+.review-queue-card p { margin: 0 0 10px; color: #8794a6; font-size: 11px; }
+.review-disclaimer { color: #8794a6; font-size: 11px; line-height: 1.6; }
+.analytics-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.analytics-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 9px 14px; padding: 12px 0; border-bottom: 1px solid #edf1f5; color: #68798e; font-size: 12px; }
+.analytics-row strong { color: #1c9b84; }
+.analytics-track { grid-column: 1 / -1; height: 7px; overflow: hidden; border-radius: 10px; background: #edf2f5; }
+.analytics-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #159b83, #37c6a6); }
+.mutation-summary { margin-top: 15px; }
+.mutation-summary h4 { margin: 0 0 10px; color: #25364c; }
+@media (max-width: 760px) { .review-queue-card { align-items: flex-start; flex-direction: column; } .analytics-columns { grid-template-columns: 1fr; } }

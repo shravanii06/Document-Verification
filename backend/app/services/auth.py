@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 from pwdlib import PasswordHash
-from fastapi import HTTPException, Header
+from fastapi import HTTPException, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from app.config import DATABASE_PATH
 
@@ -14,10 +15,7 @@ ALGORITHM = "HS256"
 password_hash = PasswordHash.recommended()
 
 
-def register_user(username, email, password, role="User"):
-    if role not in ("User", "Admin"):
-        raise HTTPException(status_code=400, detail="Invalid role")
-
+def register_user(username, email, password):
     hashed = password_hash.hash(password)
 
     try:
@@ -25,15 +23,27 @@ def register_user(username, email, password, role="User"):
             cursor = db.execute(
                 """INSERT INTO users
                 (username, email, password_hash, role, created_at)
-                VALUES (?, ?, ?, ?, ?)""",
-                (username, email, hashed, role, datetime.now(timezone.utc).isoformat())
+                VALUES (?, ?, ?, 'User', ?)""",
+                (
+                    username,
+                    email.strip().lower(),
+                    hashed,
+                    datetime.now(timezone.utc).isoformat()
+                )
             )
-            return {"id": cursor.lastrowid, "username": username, "role": role}
+
+            return {
+                "id": cursor.lastrowid,
+                "username": username,
+                "role": "User"
+            }
+
     except sqlite3.IntegrityError:
-        raise HTTPException(status_code=409, detail="Username or email already exists")
-
-
-
+        raise HTTPException(
+            status_code=409,
+            detail="Username or email already exists"
+        )
+    
 def login_user(email, password):
     with sqlite3.connect(DATABASE_PATH) as db:
         db.row_factory = sqlite3.Row
@@ -55,21 +65,20 @@ def login_user(email, password):
     )
     return {"access_token": token, "token_type": "bearer", "role": user["role"]}
 
-def get_current_user(authorization: str = Header(None)):
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Authentication required")
-
+security = HTTPBearer()
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+):
     try:
         payload = jwt.decode(
-            authorization.split(" ", 1)[1],
+            credentials.credentials,
             SECRET_KEY,
             algorithms=[ALGORITHM],
         )
         return {"id": int(payload["sub"]), "role": payload["role"]}
     except (jwt.InvalidTokenError, KeyError, ValueError):
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-
+    
 from fastapi import Depends
 
 def require_admin(user=Depends(get_current_user)):

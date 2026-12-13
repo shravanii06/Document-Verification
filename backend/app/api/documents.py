@@ -1,3 +1,4 @@
+from typing_extensions import Literal
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -7,7 +8,7 @@ from pathlib import Path
 from app.services.auth import require_admin
 
 from app.config import UPLOAD_DIR
-from app.db.documents import list_documents, update_manual_review
+from app.db.documents import list_documents, update_verification_status
 from app.services.documents import (
     DocumentNotFoundError,
     DuplicateDocumentError,
@@ -22,24 +23,37 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 
 
 @router.post("/upload")
-async def upload_document(file: UploadFile = File(...)):
+async def upload_document(
+    file: UploadFile = File(...),
+    user=Depends(get_current_user)
+):
     content = await file.read(10 * 1024 * 1024 + 1)
-    try:
-        return upload_document_service(file.filename or "", content)
-    except InvalidDocumentError as error:
-        raise HTTPException(status_code=400, detail=str(error))
-    except DuplicateDocumentError as error:
-        raise HTTPException(status_code=409, detail=str(error))
 
+    try:
+        return upload_document_service(
+            file.filename or "",
+            content,
+            user["id"]
+        )
+    except DuplicateDocumentError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except InvalidDocumentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 @router.get("")
-def get_documents():
-    return list_documents()
+def get_documents(user=Depends(get_current_user)):
+    user_id = None if user["role"] == "Admin" else user["id"]
+    return list_documents(user_id=user_id)
 
 @router.get("/{document_id}/preview")
-def preview_document(document_id: int):
+def preview_document(
+    document_id: int,
+    user=Depends(get_current_user)
+):
+    user_id = None if user["role"] == "Admin" else user["id"]
+
     try:
-        document = get_document_service(document_id)
+        document = get_document_service(document_id, user_id)
     except DocumentNotFoundError:
         raise HTTPException(status_code=404, detail="Document not found")
 
@@ -49,10 +63,12 @@ def preview_document(document_id: int):
         raise HTTPException(status_code=404, detail="Document file not found")
 
     file_path = (UPLOAD_DIR / stored_filename).resolve()
+
     try:
         file_path.relative_to(UPLOAD_DIR.resolve())
     except ValueError:
         raise HTTPException(status_code=404, detail="Document file not found")
+
     if not file_path.is_file():
         raise HTTPException(status_code=404, detail="Document file not found")
 
@@ -76,37 +92,55 @@ def preview_document(document_id: int):
         content_disposition_type="inline",
         filename=Path(document.get("filename") or stored_filename).name
     )
+
 @router.get("/{document_id}")
-def get_document(document_id: int):
+def get_document(
+    document_id: int,
+    user=Depends(get_current_user)
+):
+    user_id = None if user["role"] == "Admin" else user["id"]
+
     try:
-        return get_document_service(document_id)
+        return get_document_service(document_id, user_id)
     except DocumentNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error))
+class ReviewDecision(BaseModel):
+    verification_status: Literal["Verified", "Needs Review"]
 
-
-@router.delete("/{document_id}")
-def delete_document(document_id: int):
-    try:
-        delete_document_service(document_id)
-    except DocumentNotFoundError as error:
-        raise HTTPException(status_code=404, detail=str(error))
-    return {"message": "Document deleted successfully"}
-
-
+  
 @router.patch("/{document_id}/review")
-def review_document(document_id: int, decision: str, user=Depends(require_admin)):
-    try:
-        updated = update_manual_review(document_id, decision)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error))
-
+def review_document(
+    document_id: int,
+    data: ReviewDecision,
+    admin=Depends(require_admin)
+):
+    updated = update_verification_status(
+        document_id,
+        data.verification_status
+    )
     if not updated:
         raise HTTPException(status_code=404, detail="Document not found")
 
     return {
-        "message": f"Document {decision.lower()} successfully",
-        "manual_review_status": decision
+        "message": "Manual review decision saved successfully",
+        "document_id": document_id,
+        "verification_status": data.verification_status
     }
+    
+@router.delete("/{document_id}")
+def delete_document(
+    document_id: int,
+    user=Depends(get_current_user)
+):
+    user_id = None if user["role"] == "Admin" else user["id"]
+
+    try:
+        delete_document_service(document_id, user_id)
+    except DocumentNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+
+    return {"message": "Document deleted successfully"}
+
 auth_router = APIRouter(prefix="/auth", tags=["authentication"])
 
 
@@ -120,7 +154,6 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str
     password: str
-
 
 @auth_router.post("/register")
 def register(data: RegisterRequest):
